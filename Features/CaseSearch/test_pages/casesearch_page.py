@@ -480,4 +480,11 @@ class CaseSearchWorkflows(BasePage):
         self.is_present_and_displayed(self.search_bar)
         print("we are able to see the search bar present where case search settings off ")
 
-
+    def search_song_in_search_form(self, webapps, song):
+        """Split screen has no omni search box and the default list may not include the song,
+        so search for it by name in the search form."""
+        webapps.clear_selections_on_case_search_page()
+        self.search_against_property(search_property=CaseSearchUserInput.song_name,
+                                     input_value=song,
+                                     property_type=TEXT_INPUT)
+        webapps.search_button_on_case_search_page()

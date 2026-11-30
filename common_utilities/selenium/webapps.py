@@ -238,14 +238,14 @@ class WebApps(BasePage):
         self.case = self.get_element(self.case_name_format, case_name)
         found = self.is_displayed(self.case)
         if not found and self.is_displayed(self.last_page):
-            # No search box (split screen): page through the list until the case shows up.
+            # No search box (split screen): check every page. Stop early only once the case is found.
             total_pages = int(self.get_attribute(self.last_page, "data-id")) - 1
             for page in range(total_pages):
                 self.wait_to_click(self.next_page)
                 time.sleep(5)
                 self.wait_after_interaction(100)
                 found = self.is_displayed(self.case)
-                if found or displayed == NO:
+                if found:
                     break
         if displayed == YES:
             assert found, f"Case '{case_name}' is not in the case list"
