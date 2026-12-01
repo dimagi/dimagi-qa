@@ -61,6 +61,8 @@ jobs:
           DIMAGIQA_LOGIN_PASSWORD: ${{ secrets.DIMAGIQA_LOCUST_PASSWORD }}
           DIMAGIQA_MAIL_USERNAME: ${{ secrets.DIMAGIQA_MAIL_USERNAME }}
           DIMAGIQA_MAIL_PASSWORD: ${{ secrets.DIMAGIQA_MAIL_PASSWORD }}
+          METRICS_ENV: ${{ matrix.environment }}
+          SUITE_NAME: ${{ github.workflow }}
         run: |
           echo "client_payload: ${{ toJson(github.event.client_payload) }}"
           echo "matrix environment: ${{ matrix.environment }}"
@@ -86,6 +88,14 @@ jobs:
           name: test-result-reports-${{ matrix.environment }}-${{ github.run_id }}
           path: /home/runner/work/dimagi-qa/dimagi-qa/cleanup_report_${{ matrix.environment }}.html
           retention-days: 2
+
+      - name: Upload run summary JSON (central dashboard)
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: run-summary-${{ matrix.environment }}
+          path: metrics_out/run_summary.json
+          retention-days: 30
 
       - name: Fetch artifact ID
         run: echo 'Artifact ID is ${{ steps.artifact-upload-step.outputs.artifact-id }}'

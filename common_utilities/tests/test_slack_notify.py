@@ -51,7 +51,7 @@ def test_missing_summary_is_a_warning_not_a_green_check():
 
 def test_deploy_trigger_label_and_marker_used_for_threading():
     msg = sn.build_message(SUMMARY, job_status="failure", **dict(ARGS, event="repository_dispatch"))
-    assert ":rocket: HQ deploy trigger" in msg
+    assert ":rocket: HQ deploy/release trigger" in msg
     assert sn.run_marker("staging", "HQ Smoke Tests", "812") in msg
 
 

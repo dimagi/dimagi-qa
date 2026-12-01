@@ -136,3 +136,33 @@ def test_rows_without_per_test_detail_are_ignored():
     rows = history("F", "P")
     del rows[0]["tests"]
     assert len(ft.usable_history(rows, "HQ Smoke Tests", "staging")) == 1
+
+
+# --- review fixes (PR #440) ---------------------------------------------------------
+
+def test_persistent_failure_with_different_retry_errors_is_not_flaky():
+    v = ft.judge(failure(NO_ELEMENT, errors=[TIMEOUT, NO_ELEMENT]),
+                 ft.usable_history(history("F", "F", "F", "P"), "HQ Smoke Tests", "staging"), [])
+    assert v.verdict == ft.TEST_ISSUE
+
+
+def test_skipped_runs_do_not_count_as_clean_history():
+    rows = history("P", "P", "P", "P")
+    for row in rows:
+        row["tests"] = [{"id": NODEID, "outcome": "skipped", "attempts": 1}]
+    v = ft.judge(failure(ASSERT), ft.usable_history(rows, "HQ Smoke Tests", "staging"), [])
+    assert "No per-test history" in " ".join(v.reasons)
+
+
+def test_incomplete_and_truncated_runs_are_ignored_as_history():
+    rows = history("P", "P", "P")
+    rows[0].update(collected=60, passed=20, failed=0, skipped=0)   # aborted: 20 of 60 ran
+    rows[1]["tests_truncated"] = True
+    rows[2].update(collected=60, passed=58, failed=0, skipped=2)   # complete
+    assert [r["github"]["run_id"] for r in ft.usable_history(rows, "HQ Smoke Tests", "staging")] == ["998"]
+
+
+def test_login_detection_uses_the_url_only():
+    assert ft.categorize(TIMEOUT, page_url="https://www.commcarehq.org/accounts/login/") == ft.SESSION
+    assert ft.categorize(TIMEOUT, page_url="https://www.commcarehq.org/a/x/settings/users/",
+                         page_title="Log in as user") == ft.WAIT_TIMEOUT

@@ -36,7 +36,7 @@ THREAD_LIMIT = 3000
 EVENT_LABELS = {
     "schedule": (":alarm_clock:", "Scheduled trigger"),
     "workflow_dispatch": (":raised_hand:", "Manual trigger"),
-    "repository_dispatch": (":rocket:", "HQ deploy trigger"),
+    "repository_dispatch": (":rocket:", "HQ deploy/release trigger"),
     "push": (":arrow_up:", "Push trigger"),
     "pull_request": (":twisted_rightwards_arrows:", "Pull request trigger"),
 }

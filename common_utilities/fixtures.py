@@ -162,10 +162,13 @@ def _capture_page_context(driver):
 # Per-test outcomes for the AI failure analyst.
 # Registered as a hook in every conftest that does `from common_utilities.fixtures import *`.
 # Under xdist this runs on the controller, which receives every worker report.
-# Only tests that failed at least once are kept (failed, errored, or passed on rerun),
-# so the run summary stays small.
+# Only tests that failed at least once (failed, errored, or passed on rerun) or were skipped
+# are kept, so the run summary stays small. A test missing from the list passed; the analyst
+# only relies on that for complete runs (collected == results, list not truncated).
 # ---------------------------------------------------------------------------
 _TEST_OUTCOMES = {}
+_COLLECTED = {"count": None}
+TEST_OUTCOMES_LIMIT = 300
 _SESSION_START = time.time()  # module is imported when the suite's conftest loads
 
 
@@ -184,6 +187,9 @@ def _crash_signature(report):
 def pytest_runtest_logreport(report):
     try:
         outcome = getattr(report, "outcome", "")
+        if report.skipped and not hasattr(report, "wasxfail") and report.nodeid not in _TEST_OUTCOMES:
+            _TEST_OUTCOMES[report.nodeid] = {"id": report.nodeid, "outcome": "skipped", "attempts": 1, "errors": []}
+            return
         failed_phase = outcome == "rerun" or report.failed
         rec = _TEST_OUTCOMES.get(report.nodeid)
         if rec is None and not failed_phase:
@@ -206,9 +212,22 @@ def pytest_runtest_logreport(report):
         print(f"[WARN] outcome recording failed (ignored): {type(e).__name__}: {e}")
 
 
-def collected_test_outcomes(limit=300):
-    """Tests that failed at least once this session. outcome 'passed' + attempts > 1 = flaky in this run."""
-    return list(_TEST_OUTCOMES.values())[:limit]
+def collected_test_outcomes(limit=TEST_OUTCOMES_LIMIT):
+    """Tests that failed at least once or were skipped this session, failures first.
+    outcome 'passed' + attempts > 1 = passed only on retry."""
+    order = {"failed": 0, "error": 0, "passed": 1, "skipped": 2}
+    return sorted(_TEST_OUTCOMES.values(), key=lambda r: order.get(r["outcome"], 3))[:limit]
+
+
+def pytest_collection_finish(session):
+    # Without xdist: the session collected the tests itself.
+    _COLLECTED["count"] = max(_COLLECTED["count"] or 0, len(session.items))
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_node_collection_finished(node, ids):
+    # With xdist the controller collects nothing; every worker reports the full id list.
+    _COLLECTED["count"] = max(_COLLECTED["count"] or 0, len(ids))
 
 
 def _capture_screenshot(driver):
@@ -467,6 +486,8 @@ def write_run_summary_json(
             # Per-test detail for tests that failed at least once (read by ai_failure_analyst
             # from metrics/runs.jsonl to tell flaky tests from consistent failures).
             "tests": collected_test_outcomes(),
+            "tests_truncated": len(_TEST_OUTCOMES) > TEST_OUTCOMES_LIMIT,
+            "collected": _COLLECTED["count"],
             }
 
         out.write_text(json.dumps(payload) + "\n", encoding="utf-8")

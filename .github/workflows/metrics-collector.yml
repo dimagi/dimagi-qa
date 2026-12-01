@@ -17,6 +17,7 @@ on:
       - "Multi Select Tests"
       - "Priority Escape Defects Tests"
       - "Power BI Tests"
+      - "BHA Weekly Cleanup"
     types: [completed]
     branches:
       - master
@@ -86,6 +87,7 @@ jobs:
               "Multi Select Tests",
               "Priority Escape Defects Tests",
               "Power BI Tests",
+              "BHA Weekly Cleanup",
             ]);
 
             if (context.eventName === "workflow_run") {

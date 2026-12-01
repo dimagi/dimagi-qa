@@ -110,7 +110,9 @@ def pytest_sessionfinish(session, exitstatus):
     # Chart + run summary for the Slack run card (common_utilities/slack_notify.py)
     from common_utilities.summary_charts import save_summary_charts
     save_summary_charts(_test_stats)
-    write_run_summary_json(_test_stats)
+    # DIMAGIQA_ENV is a secret URL in this suite: name the env from the matrix instead,
+    # so the URL never lands in the run summary / metrics branch.
+    write_run_summary_json(_test_stats, env_name=os.environ.get("METRICS_ENV") or "production")
 
 def _matplotlib_img(fig) -> str:
     """Convert a matplotlib figure to base64 string."""

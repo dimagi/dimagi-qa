@@ -75,7 +75,8 @@ def categorize(error_text: str, kind: str = "failure", page_url: str = "", page_
     text = error_text or ""
     url = (page_url or "").lower()
     title = (page_title or "").lower()
-    if "/accounts/login" in url or "sign in" in title or "log in" in title:
+    # By URL only: page titles like "Log in as" / a test of the login page itself are not a lost session.
+    if re.search(r"/accounts/login/?(\?|$)", url):
         return SESSION
     if re.search(r"\b50[0234]\b|server error|bad gateway|unavailable", title):
         return SERVER_ERROR
@@ -152,11 +153,24 @@ def _row_id(row: dict) -> str:
     return str((row.get("github") or {}).get("run_id") or row.get("run_id") or "")
 
 
+def complete_row(row: dict) -> bool:
+    """A test missing from a row's failure list counts as passed, so only trust rows where that
+    holds: the per-test list wasn't cut at its cap, and every collected test got a result
+    (an aborted or interrupted run leaves tests that never ran)."""
+    if "tests" not in row or row.get("tests_truncated"):
+        return False
+    collected = row.get("collected")
+    if collected is None:
+        return True  # older rows: no collected count recorded
+    ran = sum(int(row.get(k, 0) or 0) for k in ("passed", "failed", "skipped", "error", "xfail", "xpassed"))
+    return ran >= int(collected)
+
+
 def usable_history(rows: list[dict], suite: str, env: str, exclude_run_id: str = "") -> list[dict]:
-    """Rows of the same suite+env that carry per-test detail, newest first, deduped by (run, env)."""
+    """Complete rows of the same suite+env with per-test detail, newest first, deduped by (run, env)."""
     seen, out = set(), []
     for row in rows:
-        if row.get("suite") != suite or row.get("env") != env or "tests" not in row:
+        if row.get("suite") != suite or row.get("env") != env or not complete_row(row):
             continue
         key = (_row_id(row), row.get("env"))
         if key in seen or (exclude_run_id and key[0] == str(exclude_run_id)):
@@ -168,11 +182,13 @@ def usable_history(rows: list[dict], suite: str, env: str, exclude_run_id: str =
 
 
 def test_status_in_row(row: dict, key: str) -> str:
-    """'F' failed/errored, 'R' passed only on rerun, 'P' passed (absent from the failure list)."""
+    """'F' failed/errored, 'R' passed only on rerun, 'S' skipped, 'P' passed (absent from the list)."""
     for t in row.get("tests") or []:
         if nodeid_to_junit_key(t.get("id", "")) == key:
             if t.get("outcome") in ("failed", "error"):
                 return "F"
+            if t.get("outcome") == "skipped":
+                return "S"
             return "R" if t.get("attempts", 1) > 1 else "P"
     return "P"
 
@@ -224,7 +240,8 @@ def judge(f: Failure, history_rows: list[dict], cross_env: list[str], cascade_si
     category = categorize(f"{f.message}\n{f.traceback}", f.kind, f.page_url, f.page_title)
     reasons: list[str] = []
 
-    statuses = [test_status_in_row(r, f.key) for r in history_rows]
+    # Runs where the test was skipped say nothing about it either way.
+    statuses = [s for s in (test_status_in_row(r, f.key) for r in history_rows) if s != "S"]
     hist = "".join(statuses)
     n = len(statuses)
     fails = statuses.count("F")
@@ -266,8 +283,10 @@ def judge(f: Failure, history_rows: list[dict], cross_env: list[str], cascade_si
     persistent = consecutive_prior_fails >= 2
     new_failure = has_history and fails == 0 and reruns == 0
 
-    # 1. Different error on retry: the test does not fail the same way twice.
-    if retried and not retry_same:
+    # 1. Different error on retry: the test does not fail the same way twice. Not when it has
+    #    been failing run after run: a broken page can time out on one attempt and miss an
+    #    element on the next; the persistent rules below handle that.
+    if retried and not retry_same and not persistent:
         return v(FLAKY, "medium")
 
     # 2. Infra / login / server-error pages. Something that breaks every run is not a
