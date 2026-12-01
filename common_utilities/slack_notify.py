@@ -22,6 +22,7 @@ import json
 import os
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -56,21 +57,35 @@ def load_summary(path: Path = SUMMARY_PATH) -> dict:
 
 
 def counts_from(summary: dict) -> dict:
-    """Passed = passed on the first attempt, Rerun = passed only on the retry (same split as the
-    mobile card), so Passed + Rerun + Failed + Error + Skipped = Total."""
-    tests = summary.get("tests")
-    passed = int(summary.get("passed", 0))
-    rerun = sum(1 for t in tests or [] if t.get("outcome") == "passed" and t.get("attempts", 1) > 1)
-    total = int(summary.get("total", 0))
+    """The same numbers the attached chart shows (conftest save_summary_charts: Passed / Failed /
+    Skipped from pytest's final outcomes, Reruns = retry attempts), so text and chart agree."""
     return {
-        "total": total,
-        "passed": passed - rerun,
-        "rerun": rerun,
+        "total": int(summary.get("total", 0)),
+        "passed": int(summary.get("passed", 0)),
         "failed": int(summary.get("failed", 0)),
         "error": int(summary.get("error", 0)),
         "skipped": int(summary.get("skipped", 0)),
-        "pass_rate": (100.0 * passed / total) if total else 0.0,
+        "rerun": int(summary.get("rerun_count", 0)),
     }
+
+
+def slack_time(epoch: float, fallback: str) -> str:
+    """Rendered by Slack in each reader's own timezone, e.g. 'Today at 4:04 AM'."""
+    return f"<!date^{int(epoch)}^{{date_pretty}} at {{time}}|{fallback}>"
+
+
+def time_window(summary: dict) -> str:
+    """'<start> → <end>' from the summary's end timestamp and duration."""
+    try:
+        end = datetime.fromisoformat(summary["timestamp_utc"].replace("Z", "+00:00"))
+    except (KeyError, ValueError, AttributeError):
+        return ""
+    end_epoch = end.timestamp()
+    start_epoch = end_epoch - int(summary.get("duration_s") or 0)
+    fmt = lambda e: datetime.fromtimestamp(e, timezone.utc).strftime("%d %b %H:%M UTC")  # noqa: E731
+    if start_epoch == end_epoch:
+        return slack_time(end_epoch, fmt(end_epoch))
+    return f"{slack_time(start_epoch, fmt(start_epoch))} → {slack_time(end_epoch, fmt(end_epoch))}"
 
 
 def format_duration(seconds) -> str:
@@ -132,39 +147,38 @@ def build_message(summary: dict, *, env: str, job_status: str, workflow: str, ru
         f"{status_icon} :bar_chart: *{run_marker(env, workflow, run_number)}* (test summary chart)",
         " · ".join(who),
         " · ".join(where),
-        "",
     ]
+    # Compact Connect-style body: one line per fact, numbers identical to the chart below.
     if not summary:
         lines.append(":warning: *No run summary found* — the suite may have crashed before finishing; "
                      "check the run log.")
     else:
-        lines += [
-            f":dart: *Pass rate {counts['pass_rate']:.1f}%*  ·  :1234: Total *{counts['total']}*",
-            "  |  ".join(filter(None, [
-                f":white_check_mark: Passed *{counts['passed']}*",
-                f":x: Failed *{counts['failed']}*",
-                f":boom: Error *{counts['error']}*" if counts["error"] else "",
-                f":black_right_pointing_double_triangle_with_vertical_bar: Skipped *{counts['skipped']}*",
-                f":arrows_clockwise: Rerun *{counts['rerun']}*",
-            ])),
-            "_(Pass rate = (Passed + Rerun) ÷ Total; Skipped counts as not passed)_",
-        ]
+        lines.append(f":test_tube: {counts['total']} tests → " + " | ".join(filter(None, [
+            f":white_check_mark: {counts['passed']}",
+            f":x: {counts['failed']}",
+            f":boom: {counts['error']} errors" if counts["error"] else "",
+            f":black_right_pointing_double_triangle_with_vertical_bar: {counts['skipped']}",
+            f":arrows_clockwise: {counts['rerun']} reruns",
+        ])))
+        window = time_window(summary)
+        if window:
+            lines.append(f":clock3: {window}")
 
     names = failed_test_names(summary)
     if names:
         shown = ", ".join(f"`{n}`" for n in names[:MAX_FAILED_INLINE])
         more = f" +{len(names) - MAX_FAILED_INLINE} more" if len(names) > MAX_FAILED_INLINE else ""
-        lines += ["", f":red_circle: *Failed tests* ({len(names)}): {shown}{more}"]
+        lines.append(f":red_circle: Failed: {shown}{more}")
     if ai_line and failed:
-        lines.append(f":robot_face: *AI triage:* {ai_line}  — details in thread :thread:")
+        lines.append(f":robot_face: AI triage: {ai_line} — details in thread :thread:")
 
     links = []
-    if artifact_url:
-        links.append(f"<{artifact_url}|:page_facing_up: Download HTML report>")
     if run_url:
-        links.append(f"<{run_url}|:link: View run>")
-    links.append(f"<{DASHBOARD_URL}|:chart_with_upwards_trend: Dashboard>")
-    lines += ["", "  ·  ".join(links)]
+        links.append(f"Run: <{run_url}|View on GitHub>")
+    if artifact_url:
+        links.append(f"Report: <{artifact_url}|Download>")
+    links.append(f"<{DASHBOARD_URL}|Dashboard>")
+    lines.append(":link: " + " · ".join(links))
     return "\n".join(lines)
 
 
