@@ -105,7 +105,12 @@ def pytest_sessionfinish(session, exitstatus):
         "skipped": len(tr.stats.get("skipped", [])),
         "error": len(tr.stats.get("error", [])),
         "xfail": len(tr.stats.get("xfail", [])),
+        "reruns": len(tr.stats.get("rerun", [])),
     }
+    # Chart + run summary for the Slack run card (common_utilities/slack_notify.py)
+    from common_utilities.summary_charts import save_summary_charts
+    save_summary_charts(_test_stats)
+    write_run_summary_json(_test_stats)
 
 def _matplotlib_img(fig) -> str:
     """Convert a matplotlib figure to base64 string."""
