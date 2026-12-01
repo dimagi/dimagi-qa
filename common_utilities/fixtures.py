@@ -151,6 +151,65 @@ def pytest_html_results_table_row(report, cells):
     cells.pop()
 
 
+def _capture_page_context(driver):
+    try:
+        return (driver.current_url or "")[:300], (driver.title or "")[:150]
+    except Exception:
+        return "", ""
+
+
+# ---------------------------------------------------------------------------
+# Per-test outcomes for the AI failure analyst.
+# Registered as a hook in every conftest that does `from common_utilities.fixtures import *`.
+# Under xdist this runs on the controller, which receives every worker report.
+# Only tests that failed at least once are kept (failed, errored, or passed on rerun),
+# so the run summary stays small.
+# ---------------------------------------------------------------------------
+_TEST_OUTCOMES = {}
+
+
+def _crash_signature(report):
+    """One line describing where/why a report failed: 'path:line: Exception: message'."""
+    crash = getattr(getattr(report, "longrepr", None), "reprcrash", None)
+    if crash is not None:
+        message = (crash.message or "").strip().splitlines()
+        first = message[0] if message else ""
+        return f"{Path(str(crash.path)).name}:{crash.lineno}: {first}"[:300]
+    text = getattr(report, "longreprtext", "") or ""
+    lines = [l for l in text.strip().splitlines() if l.strip()]
+    return (lines[-1] if lines else "")[:300]
+
+
+def pytest_runtest_logreport(report):
+    try:
+        outcome = getattr(report, "outcome", "")
+        failed_phase = outcome == "rerun" or report.failed
+        rec = _TEST_OUTCOMES.get(report.nodeid)
+        if rec is None and not failed_phase:
+            return
+        if rec is None:
+            rec = _TEST_OUTCOMES[report.nodeid] = {
+                "id": report.nodeid, "outcome": "passed", "attempts": 1, "errors": []
+                }
+        if outcome == "rerun":
+            rec["attempts"] += 1
+            rec["errors"].append(_crash_signature(report))
+        elif report.failed:
+            if rec["outcome"] == "passed":
+                rec["outcome"] = "failed" if report.when == "call" else "error"
+            rec["errors"].append(_crash_signature(report))
+            if getattr(report, "page_url", ""):
+                rec["page_url"] = report.page_url
+                rec["page_title"] = getattr(report, "page_title", "")
+    except Exception as e:
+        print(f"[WARN] outcome recording failed (ignored): {type(e).__name__}: {e}")
+
+
+def collected_test_outcomes(limit=300):
+    """Tests that failed at least once this session. outcome 'passed' + attempts > 1 = flaky in this run."""
+    return list(_TEST_OUTCOMES.values())[:limit]
+
+
 def _capture_screenshot(driver):
     if not driver:
         return None
@@ -218,6 +277,10 @@ def pytest_runtest_makereport(item):
             if is_problem:
                 driver = item.funcargs.get("driver")
                 screen_img = _capture_screenshot(driver)  # your SAFE helper
+                if screen_img:
+                    # Browser answered, so URL/title are cheap. The failure analyst uses them
+                    # to spot login redirects and server error pages.
+                    report.page_url, report.page_title = _capture_page_context(driver)
 
                 if pytest_html and screen_img:
                     extra.append(pytest_html.extras.image(screen_img, mime_type="image/png", extension="png"))
@@ -398,7 +461,10 @@ def write_run_summary_json(
                 # The collector/dashboard can use these artifact names consistently
                 "pytest_html_artifact": os.environ.get("PYTEST_HTML_ARTIFACT", "pytest-html-report"),
                 "charts_dir": os.environ.get("CHARTS_DIR", "slack_charts"),
-                }
+                },
+            # Per-test detail for tests that failed at least once (read by ai_failure_analyst
+            # from metrics/runs.jsonl to tell flaky tests from consistent failures).
+            "tests": collected_test_outcomes(),
             }
 
         out.write_text(json.dumps(payload) + "\n", encoding="utf-8")

@@ -304,7 +304,7 @@ jobs:
 
               # Post AI failure analysis as a thread reply if tests failed
               import pathlib
-              ai_report = pathlib.Path("ai_failure_report.md")
+              ai_report = next((p for p in (pathlib.Path("ai_failure_report_slack.txt"), pathlib.Path("ai_failure_report.md")) if p.exists()), pathlib.Path("ai_failure_report.md"))
               if os.environ.get("JOB_STATUS") != "success" and ai_report.exists():
                   report_text = ai_report.read_text(encoding="utf-8").strip()
                   if report_text and parent_ts:

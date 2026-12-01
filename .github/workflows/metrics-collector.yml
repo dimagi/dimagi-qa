@@ -189,7 +189,8 @@ jobs:
                               or obj.get("run_id")
                           )
                           if rid:
-                              existing_ids.add(str(rid))
+                              # one row per (run, env, suite): matrix runs upload one summary per env
+                              existing_ids.add((str(rid), obj.get("env"), obj.get("suite")))
                       except Exception:
                           pass
           
@@ -210,7 +211,7 @@ jobs:
                           if not rid:
                               continue
           
-                          rid = str(rid)
+                          rid = (str(rid), obj.get("env"), obj.get("suite"))
                           if rid in existing_ids:
                               continue
           
