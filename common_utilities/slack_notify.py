@@ -22,7 +22,6 @@ import json
 import os
 import sys
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -41,14 +40,6 @@ EVENT_LABELS = {
     "push": (":arrow_up:", "Push trigger"),
     "pull_request": (":twisted_rightwards_arrows:", "Pull request trigger"),
 }
-ENV_HOSTS = {
-    "staging": "staging.commcarehq.org",
-    "production": "www.commcarehq.org",
-    "india": "india.commcarehq.org",
-    "eu": "eu.commcarehq.org",
-}
-
-
 def load_summary(path: Path = SUMMARY_PATH) -> dict:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -67,25 +58,6 @@ def counts_from(summary: dict) -> dict:
         "skipped": int(summary.get("skipped", 0)),
         "rerun": int(summary.get("rerun_count", 0)),
     }
-
-
-def slack_time(epoch: float, fallback: str) -> str:
-    """Rendered by Slack in each reader's own timezone, e.g. 'Today at 4:04 AM'."""
-    return f"<!date^{int(epoch)}^{{date_pretty}} at {{time}}|{fallback}>"
-
-
-def time_window(summary: dict) -> str:
-    """'<start> → <end>' from the summary's end timestamp and duration."""
-    try:
-        end = datetime.fromisoformat(summary["timestamp_utc"].replace("Z", "+00:00"))
-    except (KeyError, ValueError, AttributeError):
-        return ""
-    end_epoch = end.timestamp()
-    start_epoch = end_epoch - int(summary.get("duration_s") or 0)
-    fmt = lambda e: datetime.fromtimestamp(e, timezone.utc).strftime("%d %b %H:%M UTC")  # noqa: E731
-    if start_epoch == end_epoch:
-        return slack_time(end_epoch, fmt(end_epoch))
-    return f"{slack_time(start_epoch, fmt(start_epoch))} → {slack_time(end_epoch, fmt(end_epoch))}"
 
 
 def format_duration(seconds) -> str:
@@ -120,8 +92,7 @@ def run_marker(env: str, workflow: str, run_number: str) -> str:
 
 
 def build_message(summary: dict, *, env: str, job_status: str, workflow: str, run_number: str,
-                  event: str, actor: str, ref: str, sha: str, run_url: str, artifact_url: str,
-                  commit_url: str = "", ai_line: str = "") -> str:
+                  event: str, actor: str, ref: str, run_url: str, artifact_url: str, ai_line: str = "") -> str:
     counts = counts_from(summary)
     failed = counts["failed"] + counts["error"]
     if not summary:
@@ -133,22 +104,17 @@ def build_message(summary: dict, *, env: str, job_status: str, workflow: str, ru
 
     trigger_icon, trigger_label = EVENT_LABELS.get(
         event, (":zap:", (event or "unknown").replace("_", " ").capitalize() + " trigger"))
-    host = ENV_HOSTS.get(env.lower(), "")
     duration = format_duration(summary.get("duration_s"))
 
     who = [f"{trigger_icon} {trigger_label}", f":bust_in_silhouette: *{actor}*", f":seedling: *{ref}*"]
-    where = [f":globe_with_meridians: <https://{host}|{host}>" if host else f":globe_with_meridians: *{env}*"]
-    if sha:
-        where.append(f":bookmark: <{commit_url}|{sha[:7]}>" if commit_url else f":bookmark: {sha[:7]}")
     if duration:
-        where.append(f":stopwatch: *{duration}*")
+        who.append(f":stopwatch: *{duration}*")
 
     lines = [
         f"{status_icon} :bar_chart: *{run_marker(env, workflow, run_number)}* (test summary chart)",
         " · ".join(who),
-        " · ".join(where),
     ]
-    # Compact Connect-style body: one line per fact, numbers identical to the chart below.
+    # Compact Connect-style body; the counts are the same numbers as the chart below.
     if not summary:
         lines.append(":warning: *No run summary found* — the suite may have crashed before finishing; "
                      "check the run log.")
@@ -160,9 +126,7 @@ def build_message(summary: dict, *, env: str, job_status: str, workflow: str, ru
             f":black_right_pointing_double_triangle_with_vertical_bar: {counts['skipped']}",
             f":arrows_clockwise: {counts['rerun']} reruns",
         ])))
-        window = time_window(summary)
-        if window:
-            lines.append(f":clock3: {window}")
+    lines.append("")
 
     names = failed_test_names(summary)
     if names:
@@ -228,7 +192,6 @@ def main() -> int:
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     run_id = os.environ.get("GITHUB_RUN_ID", "")
-    sha = os.environ.get("GITHUB_SHA", "")
     artifact_id = os.environ.get("ARTIFACT_ID", "")
     run_url = f"{server}/{repo}/actions/runs/{run_id}" if repo and run_id else ""
 
@@ -237,9 +200,8 @@ def main() -> int:
         summary, env=env, job_status=job_status, workflow=workflow, run_number=run_number,
         event=(os.environ.get("CC_EVENT") or os.environ.get("GITHUB_EVENT_NAME", "")).lower(),
         actor=os.environ.get("GITHUB_ACTOR", "?"), ref=os.environ.get("GITHUB_REF_NAME", "?"),
-        sha=sha, run_url=run_url,
+        run_url=run_url,
         artifact_url=f"{run_url}/artifacts/{artifact_id}" if run_url and artifact_id else "",
-        commit_url=f"{server}/{repo}/commit/{sha}" if repo and sha else "",
         ai_line=ai_triage_line() if job_status != "success" else "",
     )
 

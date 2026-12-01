@@ -1,6 +1,4 @@
 """Tests for the Slack run card. Run: pytest common_utilities/tests -p no:html"""
-from datetime import datetime, timezone
-
 from common_utilities import slack_notify as sn
 
 SUMMARY = {
@@ -14,9 +12,8 @@ SUMMARY = {
     ],
 }
 ARGS = dict(env="staging", workflow="HQ Smoke Tests", run_number="812", event="schedule", actor="kbo001",
-            ref="master", sha="46239eae82fd", run_url="https://github.com/dimagi/dimagi-qa/actions/runs/1",
-            artifact_url="https://github.com/dimagi/dimagi-qa/actions/runs/1/artifacts/9",
-            commit_url="https://github.com/dimagi/dimagi-qa/commit/46239eae82fd")
+            ref="master", run_url="https://github.com/dimagi/dimagi-qa/actions/runs/1",
+            artifact_url="https://github.com/dimagi/dimagi-qa/actions/runs/1/artifacts/9")
 
 
 def test_counts_match_the_chart():
@@ -24,22 +21,20 @@ def test_counts_match_the_chart():
     assert (c["total"], c["passed"], c["failed"], c["skipped"], c["rerun"]) == (60, 55, 2, 3, 4)
 
 
-def test_failed_card_header_body_and_links():
+def test_failed_card_matches_requested_layout():
     msg = sn.build_message(SUMMARY, job_status="failure", ai_line=":beetle: Possible product bug: *1*", **ARGS)
-    lines = msg.splitlines()
-    assert lines[0] == ":x: :bar_chart: *[STAGING] HQ Smoke Tests — Run #812* (test summary chart)"
-    assert ":alarm_clock: Scheduled trigger" in lines[1] and "*kbo001*" in lines[1]
-    assert "<https://staging.commcarehq.org|staging.commcarehq.org>" in lines[2] and "25m" in lines[2]
-    assert lines[3] == (":test_tube: 60 tests → :white_check_mark: 55 | :x: 2 | "
-                        ":black_right_pointing_double_triangle_with_vertical_bar: 3 | :arrows_clockwise: 4 reruns")
-    # start = end - duration (1520s): 04:44:40 -> 05:10:00 UTC, rendered in the reader's timezone
-    end = int(datetime(2026, 12, 1, 5, 10, tzinfo=timezone.utc).timestamp())
-    assert lines[4] == (f":clock3: <!date^{end - 1520}^{{date_pretty}} at {{time}}|01 Dec 04:44 UTC> → "
-                        f"<!date^{end}^{{date_pretty}} at {{time}}|01 Dec 05:10 UTC>")
-    assert "Failed: `test_cleanup`, `test_deactivate`" in msg
-    assert ":robot_face: AI triage: :beetle: Possible product bug: *1*" in msg
-    assert lines[-1].startswith(":link: Run: <https://github.com/dimagi/dimagi-qa/actions/runs/1|View on GitHub>")
-    assert "Pass rate" not in msg
+    assert msg.splitlines() == [
+        ":x: :bar_chart: *[STAGING] HQ Smoke Tests — Run #812* (test summary chart)",
+        ":alarm_clock: Scheduled trigger · :bust_in_silhouette: *kbo001* · :seedling: *master* · :stopwatch: *25m*",
+        ":test_tube: 60 tests → :white_check_mark: 55 | :x: 2 | "
+        ":black_right_pointing_double_triangle_with_vertical_bar: 3 | :arrows_clockwise: 4 reruns",
+        "",
+        ":red_circle: Failed: `test_cleanup`, `test_deactivate`",
+        ":robot_face: AI triage: :beetle: Possible product bug: *1* — details in thread :thread:",
+        ":link: Run: <https://github.com/dimagi/dimagi-qa/actions/runs/1|View on GitHub> · "
+        "Report: <https://github.com/dimagi/dimagi-qa/actions/runs/1/artifacts/9|Download> · "
+        "<https://dimagi.github.io/dimagi-qa/|Dashboard>",
+    ]
 
 
 def test_green_run_has_no_failure_lines():
