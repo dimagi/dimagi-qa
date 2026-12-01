@@ -199,7 +199,8 @@ def main() -> int:
     message = build_message(
         summary, env=env, job_status=job_status, workflow=workflow, run_number=run_number,
         event=(os.environ.get("CC_EVENT") or os.environ.get("GITHUB_EVENT_NAME", "")).lower(),
-        actor=os.environ.get("GITHUB_ACTOR", "?"), ref=os.environ.get("GITHUB_REF_NAME", "?"),
+        actor=os.environ.get("GITHUB_ACTOR", "?"), ref=(os.environ.get("GITHUB_HEAD_REF")  # PR runs: the branch, not "440/merge"
+                                                    or os.environ.get("GITHUB_REF_NAME", "?")),
         run_url=run_url,
         artifact_url=f"{run_url}/artifacts/{artifact_id}" if run_url and artifact_id else "",
         ai_line=ai_triage_line() if job_status != "success" else "",
