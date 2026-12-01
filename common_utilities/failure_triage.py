@@ -159,11 +159,10 @@ def complete_row(row: dict) -> bool:
     (an aborted or interrupted run leaves tests that never ran)."""
     if "tests" not in row or row.get("tests_truncated"):
         return False
-    collected = row.get("collected")
-    if collected is None:
-        return True  # older rows: no collected count recorded
-    ran = sum(int(row.get(k, 0) or 0) for k in ("passed", "failed", "skipped", "error", "xfail", "xpassed"))
-    return ran >= int(collected)
+    collected, results = row.get("collected"), row.get("results")
+    if collected is None or results is None:
+        return True  # older rows: counts not recorded
+    return int(results) >= int(collected)
 
 
 def usable_history(rows: list[dict], suite: str, env: str, exclude_run_id: str = "") -> list[dict]:

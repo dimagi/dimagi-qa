@@ -156,9 +156,9 @@ def test_skipped_runs_do_not_count_as_clean_history():
 
 def test_incomplete_and_truncated_runs_are_ignored_as_history():
     rows = history("P", "P", "P")
-    rows[0].update(collected=60, passed=20, failed=0, skipped=0)   # aborted: 20 of 60 ran
+    rows[0].update(collected=60, results=20)   # aborted: 20 of 60 got a result
     rows[1]["tests_truncated"] = True
-    rows[2].update(collected=60, passed=58, failed=0, skipped=2)   # complete
+    rows[2].update(collected=60, results=60)   # complete (incl. xfailed tests)
     assert [r["github"]["run_id"] for r in ft.usable_history(rows, "HQ Smoke Tests", "staging")] == ["998"]
 
 

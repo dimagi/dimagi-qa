@@ -20,6 +20,8 @@ def test_ok(): pass
 def test_fail(): assert 1 == 2
 @pytest.mark.skip(reason="not here")
 def test_skip(): pass
+@pytest.mark.xfail(reason="known")
+def test_known_bug(): assert False
 def test_flaky():
     m = Path("marker")
     if not m.exists():
@@ -32,4 +34,4 @@ def test_flaky():
     assert by["test_flaky"]["outcome"] == "passed" and by["test_flaky"]["attempts"] == 2
     assert by["test_skip"]["outcome"] == "skipped"
     assert "test_ok" not in by
-    assert s["collected"] == 4 and s["tests_truncated"] is False
+    assert s["collected"] == 5 and s["results"] == 5 and s["tests_truncated"] is False

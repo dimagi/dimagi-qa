@@ -168,6 +168,7 @@ def _capture_page_context(driver):
 # ---------------------------------------------------------------------------
 _TEST_OUTCOMES = {}
 _COLLECTED = {"count": None}
+_WITH_RESULT = set()  # tests that reported at least one non-rerun phase
 TEST_OUTCOMES_LIMIT = 300
 _SESSION_START = time.time()  # module is imported when the suite's conftest loads
 
@@ -187,6 +188,8 @@ def _crash_signature(report):
 def pytest_runtest_logreport(report):
     try:
         outcome = getattr(report, "outcome", "")
+        if outcome != "rerun":
+            _WITH_RESULT.add(report.nodeid)
         if report.skipped and not hasattr(report, "wasxfail") and report.nodeid not in _TEST_OUTCOMES:
             _TEST_OUTCOMES[report.nodeid] = {"id": report.nodeid, "outcome": "skipped", "attempts": 1, "errors": []}
             return
@@ -488,6 +491,8 @@ def write_run_summary_json(
             "tests": collected_test_outcomes(),
             "tests_truncated": len(_TEST_OUTCOMES) > TEST_OUTCOMES_LIMIT,
             "collected": _COLLECTED["count"],
+            # Counted here rather than from the suite's stats: those miss xfailed tests.
+            "results": len(_WITH_RESULT),
             }
 
         out.write_text(json.dumps(payload) + "\n", encoding="utf-8")
