@@ -110,9 +110,9 @@ class CaseSearchWorkflows(BasePage):
         self.wait_to_click(self.search_button)
 
 
-    def check_values_on_caselist(self, row_num, expected_value, is_multi=NO, flag=None):
+    def check_values_on_caselist(self, row_num, expected_value, is_multi=NO, flag=None, timeout=30):
         self.value_in_table = self.get_element(self.value_in_table_format, row_num)
-        self.wait_for_element(self.value_in_table)
+        self.wait_for_element(self.value_in_table, timeout)
         values_ = self.find_elements_texts(self.value_in_table)
         print(expected_value, values_)  # added for debugging
         if is_multi == YES:
@@ -480,4 +480,11 @@ class CaseSearchWorkflows(BasePage):
         self.is_present_and_displayed(self.search_bar)
         print("we are able to see the search bar present where case search settings off ")
 
-
+    def search_song_in_search_form(self, webapps, song):
+        """Split screen has no omni search box and the default list may not include the song,
+        so search for it by name in the search form."""
+        webapps.clear_selections_on_case_search_page()
+        self.search_against_property(search_property=CaseSearchUserInput.song_name,
+                                     input_value=song,
+                                     property_type=TEXT_INPUT)
+        webapps.search_button_on_case_search_page()
