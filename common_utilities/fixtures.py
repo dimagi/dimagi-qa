@@ -166,6 +166,7 @@ def _capture_page_context(driver):
 # so the run summary stays small.
 # ---------------------------------------------------------------------------
 _TEST_OUTCOMES = {}
+_SESSION_START = time.time()  # module is imported when the suite's conftest loads
 
 
 def _crash_signature(report):
@@ -449,6 +450,7 @@ def write_run_summary_json(
             "xfail": xfail,
             "xpassed": xpassed,
             "rerun_count": reruns,
+            "duration_s": round(time.time() - _SESSION_START),
             "github": {
                 "run_id": run_id,
                 "run_url": run_url,
