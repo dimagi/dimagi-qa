@@ -66,7 +66,8 @@ _CATEGORY_PATTERNS = [
     (MISSING_ELEMENT, r"NoSuchElementException|Unable to locate element"),
     (ASSERTION, r"AssertionError|^assert |\bassert\b.+(==|!=|\bin\b)"),
     (CODE_ERROR, r"\b(TypeError|AttributeError|NameError|KeyError|IndexError|ValueError"
-                 r"|ZeroDivisionError|UnboundLocalError|ImportError|ModuleNotFoundError)\b"),
+                 r"|ZeroDivisionError|UnboundLocalError|ImportError|ModuleNotFoundError"
+                 r"|InvalidArgumentException|InvalidSelectorException)\b"),
 ]
 
 
@@ -295,7 +296,8 @@ def judge(f: Failure, history_rows: list[dict], cross_env: list[str], cascade_si
 
     # 6. Fails every run lately. An assertion failing two runs in a row (or on another env
     #    too) is the strongest signal of a product change we have.
-    if category == ASSERTION and retry_same and (consecutive_prior_fails >= 1 or cross_env):
+    # (Retries that failed differently were already ruled flaky; suites without --reruns qualify too.)
+    if category == ASSERTION and (consecutive_prior_fails >= 1 or (cross_env and retry_same)):
         return v(PRODUCT_BUG, "high" if (persistent and cross_env) else "medium")
     if persistent:
         if category in (WAIT_TIMEOUT, MISSING_ELEMENT, SETUP, UI_TIMING):
