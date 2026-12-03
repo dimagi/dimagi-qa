@@ -61,13 +61,15 @@ jobs:
           DIMAGIQA_LOGIN_PASSWORD: ${{ secrets.DIMAGIQA_LOCUST_PASSWORD }}
           DIMAGIQA_MAIL_USERNAME: ${{ secrets.DIMAGIQA_MAIL_USERNAME }}
           DIMAGIQA_MAIL_PASSWORD: ${{ secrets.DIMAGIQA_MAIL_PASSWORD }}
+          METRICS_ENV: ${{ matrix.environment }}
+          SUITE_NAME: ${{ github.workflow }}
         run: |
           echo "client_payload: ${{ toJson(github.event.client_payload) }}"
           echo "matrix environment: ${{ matrix.environment }}"
           echo "NOW=$(date +'%m-%d %H:%M')" >> $GITHUB_ENV
           echo ${{env.NOW}}
           echo ${{env.DIMAGIQA_ENV}}
-          pytest -v --rootdir= USH_Apps/WeeklyBHACleanup/testCases --dist=loadfile --reruns 1 --html=cleanup_report_${{ matrix.environment }}.html
+          pytest -v --rootdir= USH_Apps/WeeklyBHACleanup/testCases --dist=loadfile --reruns 1 --html=cleanup_report_${{ matrix.environment }}.html --junitxml=test-results-${{ matrix.environment }}.xml
 
       - name: Parse test counts
         id: parse_counts
@@ -87,8 +89,31 @@ jobs:
           path: /home/runner/work/dimagi-qa/dimagi-qa/cleanup_report_${{ matrix.environment }}.html
           retention-days: 2
 
+      - name: Upload run summary JSON (central dashboard)
+        if: ${{ always() && !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: run-summary-${{ matrix.environment }}
+          path: metrics_out/run_summary.json
+          retention-days: 30
+
       - name: Fetch artifact ID
         run: echo 'Artifact ID is ${{ steps.artifact-upload-step.outputs.artifact-id }}'
+
+      - name: AI Failure Analysis
+        if: failure()
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          python common_utilities/ai_failure_analyst.py test-results-${{ matrix.environment }}.xml
+
+      - name: Upload AI Failure Report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai-failure-report-${{ matrix.environment }}-${{ github.run_id }}
+          path: ai_failure_report.md
+          retention-days: 7
 
       - name: Set email vars
         if: ${{ success() || failure() }}
@@ -144,141 +169,20 @@ jobs:
           attachments: ${{ github.workspace }}/cleanup_report_${{ matrix.environment }}.html
           in_reply_to: ${{ fromJSON(steps.configure_email.outputs.result).reference }}
 
-      - name: Post to Slack channel on Failure
-        id: slack_fail
-        uses: slackapi/slack-github-action@v1.23.0
-        if: failure()
-        with:
-          payload: |
-            {
-            	"attachments": [
-            		{
-            			"color": "#FF0000",
-            			"blocks": [
-            				{
-            					"type": "section",
-            					"text": {
-            						"type": "mrkdwn",
-            						"text": " Konnichiwa :bye_boo: \n*${{ github.workflow }}* were just triggered! \n"
-            					}
-            				},
-            				{
-            					"type": "section",
-            					"text": {
-            						"type": "mrkdwn",
-            						"text": "*Passed:* ${{ steps.parse_counts.outputs.PASSED }} *Failed:* ${{ steps.parse_counts.outputs.FAILED }} *Error:* ${{ steps.parse_counts.outputs.ERROR }} *Skipped:* ${{ steps.parse_counts.outputs.SKIPPED }} *XFail:* ${{ steps.parse_counts.outputs.XFAIL }}\n"
-            					}
-            				},
-            				{
-            					"type": "context",
-            					"elements": [
-            						{
-            							"type": "mrkdwn",
-            							"text": "*Environment: *\n ${{ matrix.environment }}  \n"
-            						},
-            						{
-            							"type": "mrkdwn",
-            							"text": " "
-            						},
-            						{
-            							"type": "mrkdwn",
-            							"text": "*Status: *\n ${{ job.status }}  :x:"
-            						}
-            					]
-            				},
-            				{
-            					"type": "section",
-            					"text": {
-            						"type": "mrkdwn",
-            						"text": "Here's the corresponding report :arrow_right::arrow_right:"
-            					},
-            					"accessory": {
-            						"type": "button",
-            						"text": {
-            							"type": "plain_text",
-            							"text": "Click to Downlaod",
-            							"emoji": true
-            						},
-            						"value": "click_me_123",
-            						"url": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts/${{ steps.artifact-upload-step.outputs.artifact-id }}",
-            						"action_id": "button-action",
-            						"style": "danger"
-            					}
-            				}
-            			]
-            		}
-            	]
-            }
+      - name: Upload Combined Chart to Slack
+        if: ${{ (success() || failure()) && !cancelled() }}
         env:
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL_BHA }}
-          SLACK_WEBHOOK_TYPE: INCOMING_WEBHOOK
-
-      - name: Post to Slack channel on Success
-        id: slack_pass
-        uses: slackapi/slack-github-action@v1.23.0
-        if: success()
-        with:
-          payload: |
-            {
-            	"attachments": [
-            		{
-            			"color": "#36a64f",
-            			"blocks": [
-            				{
-            					"type": "section",
-            					"text": {
-            						"type": "mrkdwn",
-            						"text": " Konnichiwa :bye_boo: \n*${{ github.workflow }}* were just triggered! \n"
-            					}
-            				},
-            				{
-            					"type": "section",
-            					"text": {
-            						"type": "mrkdwn",
-            						"text": "*Passed:* ${{ steps.parse_counts.outputs.PASSED }} *Failed:* ${{ steps.parse_counts.outputs.FAILED }} *Error:* ${{ steps.parse_counts.outputs.ERROR }} *Skipped:* ${{ steps.parse_counts.outputs.SKIPPED }} *XFail:* ${{ steps.parse_counts.outputs.XFAIL }}\n"
-            					}
-            				},
-            				{
-            					"type": "context",
-            					"elements": [
-            						{
-            							"type": "mrkdwn",
-            							"text": "*Environment: *\n ${{ matrix.environment }}  \n"
-            						},
-            						{
-            							"type": "mrkdwn",
-            							"text": " "
-            						},
-            						{
-            							"type": "mrkdwn",
-            							"text": "*Status: *\n ${{ job.status }}  :white_check_mark:"
-            						}
-            					]
-            				},
-            				{
-            					"type": "section",
-            					"text": {
-            						"type": "mrkdwn",
-            						"text": "Here's the corresponding report :arrow_right::arrow_right:"
-            					},
-            					"accessory": {
-            						"type": "button",
-            						"text": {
-            							"type": "plain_text",
-            							"text": "Click to Download",
-            							"emoji": true
-            						},
-            						"value": "click_me_123",
-            						"url": "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts/${{ steps.artifact-upload-step.outputs.artifact-id }}",
-            						"action_id": "button-action",
-            						"style": "primary"
-            					}
-            				}
-            			]
-            		}
-            	]
-            }
-
-        env:
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL_BHA }}
-          SLACK_WEBHOOK_TYPE: INCOMING_WEBHOOK
+          SLACK_QA_BOT_TOKEN: ${{ secrets.SLACK_QA_BOT_TOKEN }}
+          SLACK_CHANNEL_ID: ${{ secrets.SLACK_CHANNEL_ID_BHA }}
+          GITHUB_SERVER_URL: ${{ github.server_url }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          ARTIFACT_ID: ${{ steps.artifact-upload-step.outputs.artifact-id }}
+          JOB_STATUS: ${{ job.status }}
+          ENVIRONMENT: ${{ matrix.environment }}
+          WORKFLOW_NAME: ${{ github.workflow }}
+          CC_EVENT: ${{ github.event_name }}
+        run: |
+          pip install --quiet slack_sdk
+          # Card layout + AI-analysis thread live in common_utilities/slack_notify.py
+          python common_utilities/slack_notify.py

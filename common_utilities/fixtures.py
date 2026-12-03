@@ -151,6 +151,88 @@ def pytest_html_results_table_row(report, cells):
     cells.pop()
 
 
+def _capture_page_context(driver):
+    try:
+        return (driver.current_url or "")[:300], (driver.title or "")[:150]
+    except Exception:
+        return "", ""
+
+
+# ---------------------------------------------------------------------------
+# Per-test outcomes for the AI failure analyst.
+# Registered as a hook in every conftest that does `from common_utilities.fixtures import *`.
+# Under xdist this runs on the controller, which receives every worker report.
+# Only tests that failed at least once (failed, errored, or passed on rerun) or were skipped
+# are kept, so the run summary stays small. A test missing from the list passed; the analyst
+# only relies on that for complete runs (collected == results, list not truncated).
+# ---------------------------------------------------------------------------
+_TEST_OUTCOMES = {}
+_COLLECTED = {"count": None}
+_WITH_RESULT = set()  # tests that reported at least one non-rerun phase
+TEST_OUTCOMES_LIMIT = 300
+_SESSION_START = time.time()  # module is imported when the suite's conftest loads
+
+
+def _crash_signature(report):
+    """One line describing where/why a report failed: 'path:line: Exception: message'."""
+    crash = getattr(getattr(report, "longrepr", None), "reprcrash", None)
+    if crash is not None:
+        message = (crash.message or "").strip().splitlines()
+        first = message[0] if message else ""
+        return f"{Path(str(crash.path)).name}:{crash.lineno}: {first}"[:300]
+    text = getattr(report, "longreprtext", "") or ""
+    lines = [l for l in text.strip().splitlines() if l.strip()]
+    return (lines[-1] if lines else "")[:300]
+
+
+def pytest_runtest_logreport(report):
+    try:
+        outcome = getattr(report, "outcome", "")
+        if outcome != "rerun":
+            _WITH_RESULT.add(report.nodeid)
+        if report.skipped and not hasattr(report, "wasxfail") and report.nodeid not in _TEST_OUTCOMES:
+            _TEST_OUTCOMES[report.nodeid] = {"id": report.nodeid, "outcome": "skipped", "attempts": 1, "errors": []}
+            return
+        failed_phase = outcome == "rerun" or report.failed
+        rec = _TEST_OUTCOMES.get(report.nodeid)
+        if rec is None and not failed_phase:
+            return
+        if rec is None:
+            rec = _TEST_OUTCOMES[report.nodeid] = {
+                "id": report.nodeid, "outcome": "passed", "attempts": 1, "errors": []
+                }
+        if outcome == "rerun":
+            rec["attempts"] += 1
+            rec["errors"].append(_crash_signature(report))
+        elif report.failed:
+            if rec["outcome"] == "passed":
+                rec["outcome"] = "failed" if report.when == "call" else "error"
+            rec["errors"].append(_crash_signature(report))
+            if getattr(report, "page_url", ""):
+                rec["page_url"] = report.page_url
+                rec["page_title"] = getattr(report, "page_title", "")
+    except Exception as e:
+        print(f"[WARN] outcome recording failed (ignored): {type(e).__name__}: {e}")
+
+
+def collected_test_outcomes(limit=TEST_OUTCOMES_LIMIT):
+    """Tests that failed at least once or were skipped this session, failures first.
+    outcome 'passed' + attempts > 1 = passed only on retry."""
+    order = {"failed": 0, "error": 0, "passed": 1, "skipped": 2}
+    return sorted(_TEST_OUTCOMES.values(), key=lambda r: order.get(r["outcome"], 3))[:limit]
+
+
+def pytest_collection_finish(session):
+    # Without xdist: the session collected the tests itself.
+    _COLLECTED["count"] = max(_COLLECTED["count"] or 0, len(session.items))
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_xdist_node_collection_finished(node, ids):
+    # With xdist the controller collects nothing; every worker reports the full id list.
+    _COLLECTED["count"] = max(_COLLECTED["count"] or 0, len(ids))
+
+
 def _capture_screenshot(driver):
     if not driver:
         return None
@@ -218,6 +300,10 @@ def pytest_runtest_makereport(item):
             if is_problem:
                 driver = item.funcargs.get("driver")
                 screen_img = _capture_screenshot(driver)  # your SAFE helper
+                if screen_img:
+                    # Browser answered, so URL/title are cheap. The failure analyst uses them
+                    # to spot login redirects and server error pages.
+                    report.page_url, report.page_title = _capture_page_context(driver)
 
                 if pytest_html and screen_img:
                     extra.append(pytest_html.extras.image(screen_img, mime_type="image/png", extension="png"))
@@ -386,6 +472,7 @@ def write_run_summary_json(
             "xfail": xfail,
             "xpassed": xpassed,
             "rerun_count": reruns,
+            "duration_s": round(time.time() - _SESSION_START),
             "github": {
                 "run_id": run_id,
                 "run_url": run_url,
@@ -398,7 +485,14 @@ def write_run_summary_json(
                 # The collector/dashboard can use these artifact names consistently
                 "pytest_html_artifact": os.environ.get("PYTEST_HTML_ARTIFACT", "pytest-html-report"),
                 "charts_dir": os.environ.get("CHARTS_DIR", "slack_charts"),
-                }
+                },
+            # Per-test detail for tests that failed at least once (read by ai_failure_analyst
+            # from metrics/runs.jsonl to tell flaky tests from consistent failures).
+            "tests": collected_test_outcomes(),
+            "tests_truncated": len(_TEST_OUTCOMES) > TEST_OUTCOMES_LIMIT,
+            "collected": _COLLECTED["count"],
+            # Counted here rather than from the suite's stats: those miss xfailed tests.
+            "results": len(_WITH_RESULT),
             }
 
         out.write_text(json.dumps(payload) + "\n", encoding="utf-8")
