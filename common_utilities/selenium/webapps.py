@@ -84,6 +84,10 @@ class WebApps(BasePage):
         self.error_message = (By.XPATH, "//div[contains(@class,'alert-danger')]/button[contains(@class,'close')]")
         self.alert_close_button = (By.XPATH, "//button[@data-bs-dismiss='alert']")
         self.alert_close_text = (By.XPATH, "//button[@data-bs-dismiss='alert']//parent::div[contains(@class,'alert-dismiss')]")
+        self.perform_search_message = (By.XPATH, "//*[contains(text(),'Please perform a search')]")
+
+    def is_staging(self):
+        return 'staging' in self.settings['url']
 
     def open_app(self, app_name):
         if self.is_present_and_displayed(self.error_message, 5):
@@ -162,6 +166,11 @@ class WebApps(BasePage):
             self.js_click(self.error_message)
             print("Error message was present")
         self.form_header = self.get_element(self.form_name_header_format, form_name)
+        if self.is_staging():
+            # Staging: claiming the case and loading an auto-advanced form can take over a minute.
+            # Wait for either the form itself (h1) or the form list entry (h3) before deciding which one we are on.
+            either = (By.XPATH, self.form_name_header_format.format(form_name) + " | " + self.form_name_format.format(form_name))
+            self.is_present_and_displayed(either, 120)
         if self.is_present_and_displayed(self.form_header):
             print("Auto advance enabled")
         else:
@@ -192,6 +201,11 @@ class WebApps(BasePage):
         self.wait_after_interaction(timeout=50)
 
     def search_again_cases(self):
+        if self.is_staging() and not self.is_present(self.search_again_button) \
+                and self.is_present_and_displayed(self.clear_case_search_page, 10):
+            # Staging app uses split screen: the search form stays beside the results, there is no Search Again.
+            print("Split screen search form already open, no Search Again needed")
+            return
         self.scroll_to_bottom()
         self.wait_for_element(self.search_again_button)
         self.js_click(self.search_again_button)
@@ -203,6 +217,11 @@ class WebApps(BasePage):
             time.sleep(3)
         else:
             print("No banners present")
+        if self.is_staging() and not self.is_present_and_displayed(self.clear_case_search_page, 60) \
+                and self.is_present_and_displayed(self.search_all_cases_button, 5):
+            # Staging: the Search All Cases click sometimes doesn't open the search form; click it once more.
+            print("Search form not open, clicking Search All Cases again")
+            self.search_all_cases()
         self.wait_for_element(self.clear_case_search_page)
         self.scroll_to_element(self.clear_case_search_page)
         self.js_click(self.clear_case_search_page)
@@ -217,6 +236,13 @@ class WebApps(BasePage):
             self.wait_to_click(self.submit_on_case_search_page)
             time.sleep(10)
         self.wait_after_interaction(150)
+        if self.is_staging() and self.is_displayed(self.perform_search_message):
+            # Staging: the search sometimes doesn't run and the list still says "Please perform a search".
+            print("Search did not run, clicking Search again")
+            self.scroll_to_element(self.submit_on_case_search_page)
+            self.wait_to_click(self.submit_on_case_search_page)
+            time.sleep(10)
+            self.wait_after_interaction(150)
         if case_list is not None:
             self.is_visible_and_displayed(self.case_list, timeout=100)
         else:

@@ -420,8 +420,8 @@ def test_case_09_case_search_validations(driver, settings):
     """Check including blanks"""
     webapps.clear_selections_on_case_search_page()
     casesearch.select_include_blanks(CaseSearchUserInput.rating)
-    if 'staging' not in settings['url']:
-        webapps.search_button_on_case_search_page()
+    # Ticking "include blanks" doesn't re-run the search on staging either, so search on both environments.
+    webapps.search_button_on_case_search_page()
     casesearch.check_values_on_caselist(row_num=CaseSearchUserInput.four,
                                         expected_value=CaseSearchUserInput.blank
                                         )
