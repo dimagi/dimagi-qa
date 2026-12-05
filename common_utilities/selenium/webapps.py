@@ -336,7 +336,9 @@ class WebApps(BasePage):
         if 'staging' in url:
             self.wait_after_interaction(timeout=120)
             time.sleep(5)
-            self.wait_for_element(self.alert_close_button, 60)
+            # Staging submits (form linking, multi-select) can stay on "Submitting..." for over 3 minutes
+            # before the success banner shows, so wait up to 6 minutes for it.
+            self.wait_for_element(self.alert_close_button, 360)
         else:
             self.wait_after_interaction(timeout=60)
             time.sleep(5)
