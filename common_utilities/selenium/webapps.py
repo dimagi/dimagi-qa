@@ -85,9 +85,37 @@ class WebApps(BasePage):
         self.alert_close_button = (By.XPATH, "//button[@data-bs-dismiss='alert']")
         self.alert_close_text = (By.XPATH, "//button[@data-bs-dismiss='alert']//parent::div[contains(@class,'alert-dismiss')]")
         self.perform_search_message = (By.XPATH, "//*[contains(text(),'Please perform a search')]")
+        self.lock_error_banner = (By.XPATH, "//*[contains(text(),'Another process prevented us from servicing your request')]")
+        self.lock_error_banner_close = (By.XPATH, "//*[contains(text(),'Another process prevented us from servicing your request')]"
+                                                  "/ancestor-or-self::div[contains(@class,'alert')][1]//button[@data-bs-dismiss='alert']")
 
     def is_staging(self):
         return 'staging' in self.settings['url']
+
+    def close_lock_error_banners(self):
+        for button in self.driver.find_elements(*self.lock_error_banner_close):
+            try:
+                self.driver.execute_script("arguments[0].click();", button)
+            except Exception:
+                pass
+        time.sleep(1)
+
+    def retry_search_on_staging(self, attempts=4):
+        # Staging only: while an earlier request for the same user (often a slow form submit) is still
+        # running, HQ rejects the search with "Another process prevented us from servicing your request"
+        # and the list keeps saying "Please perform a search". Clear the banner, back off, search again.
+        for attempt in range(1, attempts + 1):
+            locked = self.is_displayed(self.lock_error_banner)
+            not_run = self.is_displayed(self.perform_search_message)
+            if not (locked or not_run):
+                return
+            print(f"Search did not run (lock error: {locked}), clicking Search again, attempt {attempt}")
+            self.close_lock_error_banners()
+            time.sleep(30 * attempt)
+            self.scroll_to_element(self.submit_on_case_search_page)
+            self.wait_to_click(self.submit_on_case_search_page)
+            time.sleep(10)
+            self.wait_after_interaction(150)
 
     def open_app(self, app_name):
         if self.is_present_and_displayed(self.error_message, 5):
@@ -149,6 +177,11 @@ class WebApps(BasePage):
                 self.js_click(self.error_message)
                 print("Error message was present")
             time.sleep(4)
+            last_breadcrumb = (By.XPATH, "(//li[contains(@class,'breadcrumb')])[last()][contains(.,'{}')]".format(menu_name))
+            if self.is_staging() and not self.is_present(self.caselist_menu) and self.is_present(last_breadcrumb):
+                # Staging: the app can reopen straight into this menu, so there is no menu tile to click.
+                print(f"Menu '{menu_name}' already open")
+                return
             self.wait_for_element(self.caselist_menu)
             self.scroll_to_element(self.caselist_menu)
             self.js_click(self.caselist_menu)
@@ -236,13 +269,8 @@ class WebApps(BasePage):
             self.wait_to_click(self.submit_on_case_search_page)
             time.sleep(10)
         self.wait_after_interaction(150)
-        if self.is_staging() and self.is_displayed(self.perform_search_message):
-            # Staging: the search sometimes doesn't run and the list still says "Please perform a search".
-            print("Search did not run, clicking Search again")
-            self.scroll_to_element(self.submit_on_case_search_page)
-            self.wait_to_click(self.submit_on_case_search_page)
-            time.sleep(10)
-            self.wait_after_interaction(150)
+        if self.is_staging():
+            self.retry_search_on_staging()
         if case_list is not None:
             self.is_visible_and_displayed(self.case_list, timeout=100)
         else:
@@ -267,6 +295,12 @@ class WebApps(BasePage):
             # No search box (split screen): check every page. Stop early only once the case is found.
             total_pages = int(self.get_attribute(self.last_page, "data-id")) - 1
             for page in range(total_pages):
+                if self.is_staging() and self.is_displayed(self.lock_error_banner):
+                    # Staging: a rejected page request leaves the lock banner; clear it and wait before Next.
+                    print("Lock error while paging, waiting before clicking Next")
+                    self.close_lock_error_banners()
+                    time.sleep(30)
+                    self.wait_for_element(self.next_page, 60)
                 self.wait_to_click(self.next_page)
                 time.sleep(5)
                 self.wait_after_interaction(100)
