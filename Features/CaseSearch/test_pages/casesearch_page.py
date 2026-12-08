@@ -1,7 +1,6 @@
 import logging
 import platform
 import time
-import pytest
 
 from dateutil.relativedelta import relativedelta
 from datetime import datetime, timezone
@@ -150,20 +149,22 @@ class CaseSearchWorkflows(BasePage):
         assert self.is_present(search_property), "Search " + default_value + " property not present"
         print("Search "+default_value+" property is present")
 
-    def check_sticky_values_or_xfail(self, text_property, text_value, combobox_property, combobox_value):
-        # Staging only. The search form and both fields must load; if they don't, the test fails as normal.
-        self.wait_for_element((By.XPATH, self.search_against_text_property_format.format(text_property)), 120)
-        self.wait_for_element((By.XPATH, self.search_property_name_combobox.format(combobox_property)), 30)
+    def check_search_fields_reset(self, text_property, combobox_property):
+        # Staging only. HQ removed sticky search (WEBAPPS_STICKY_SEARCH flag) in
+        # https://github.com/dimagi/commcare-hq/pull/37634, so after Back each field shows only its configured
+        # default. Mood and Rating have no default, so the values entered before the search must be cleared.
+        text_field = (By.XPATH, self.search_against_text_property_format.format(text_property))
+        combobox_field = (By.XPATH, self.combox_select2.format(combobox_property))
+        self.wait_for_element(text_field, 120)
+        self.wait_for_element(combobox_field, 30)
         time.sleep(2)
-        text_kept = self.is_present(
-            (By.XPATH, self.text_search_property_name_and_value_format.format(text_property, text_value)))
-        combobox_kept = self.is_present(
-            (By.XPATH, self.combobox_search_property_name_and_value_format.format(combobox_property, combobox_value)))
-        if not (text_kept and combobox_kept):
-            # On staging the split screen search form resets to its defaults after Back and after reopening
-            # the menu, so the sticky values are missing. HQ ticket: TODO-HQ-TICKET. Remove once HQ fixes it.
-            pytest.xfail(f"Sticky search values not kept on staging split screen ({text_property} kept: "
-                         f"{text_kept}, {combobox_property} kept: {combobox_kept}). HQ ticket: TODO-HQ-TICKET")
+        text_value = self.driver.find_element(*text_field).get_attribute("value") or ""
+        combobox_values = self.driver.execute_script(
+            "return Array.from(arguments[0].selectedOptions).map(o => o.value).filter(v => v);",
+            self.driver.find_element(*combobox_field))
+        print(f"After Back: {text_property} = '{text_value}', {combobox_property} = {combobox_values}")
+        assert text_value.strip() == "", f"{text_property} kept '{text_value}' after Back, expected empty"
+        assert not combobox_values, f"{combobox_property} kept {combobox_values} after Back, expected empty"
 
     def search_against_property(self, search_property, input_value, property_type, include_blanks=None):
         print("Providing value: ", input_value)

@@ -293,8 +293,7 @@ def test_case_06_sticky_search_without_default_value(driver, settings):
     webapps.search_button_on_case_search_page()
     base.back()
     if 'staging' in settings['url']:
-        casesearch.check_sticky_values_or_xfail(CaseSearchUserInput.mood, CaseSearchUserInput.four,
-                                                CaseSearchUserInput.rating, CaseSearchUserInput.three_star)
+        casesearch.check_search_fields_reset(CaseSearchUserInput.mood, CaseSearchUserInput.rating)
     # This is failing
     # driver.refresh()
     # casesearch.check_default_values_displayed(search_property=CaseSearchUserInput.mood, default_value=CaseSearchUserInput.four, search_format=text)
