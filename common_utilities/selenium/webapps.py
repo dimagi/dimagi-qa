@@ -1,7 +1,10 @@
+import json
 import logging
 import time
+from urllib.parse import unquote
 
 from selenium.webdriver import ActionChains
+from selenium.webdriver.support.select import Select
 
 from Features.CaseSearch.constants import *
 from selenium.common.exceptions import NoSuchElementException
@@ -104,18 +107,95 @@ class WebApps(BasePage):
         # Staging only: while an earlier request for the same user (often a slow form submit) is still
         # running, HQ rejects the search with "Another process prevented us from servicing your request"
         # and the list keeps saying "Please perform a search". Clear the banner, back off, search again.
+        saved_fields = None
         for attempt in range(1, attempts + 1):
-            locked = self.is_displayed(self.lock_error_banner)
-            not_run = self.is_displayed(self.perform_search_message)
-            if not (locked or not_run):
+            if not self.search_blocked():
                 return
-            print(f"Search did not run (lock error: {locked}), clicking Search again, attempt {attempt}")
+            if saved_fields is None:
+                saved_fields = self.save_search_fields()
+            print(f"Search did not run (lock error: {self.is_displayed(self.lock_error_banner)}), "
+                  f"clicking Search again, attempt {attempt}")
             self.close_lock_error_banners()
             time.sleep(30 * attempt)
             self.scroll_to_element(self.submit_on_case_search_page)
             self.wait_to_click(self.submit_on_case_search_page)
             time.sleep(10)
             self.wait_after_interaction(150)
+        if saved_fields is not None and self.search_blocked():
+            self.reload_and_search_again(saved_fields)
+
+    def search_blocked(self):
+        return self.is_displayed(self.lock_error_banner) or self.is_displayed(self.perform_search_message)
+
+    def save_search_fields(self):
+        # Values currently entered in the search form, so they can be entered again after a page reload.
+        return self.driver.execute_script(
+            "const fields = [];"
+            "document.querySelectorAll('.query-field[id]').forEach(el => {"
+            "  if (el.tagName === 'SELECT') {"
+            "    fields.push({id: el.id, select: Array.from(el.selectedOptions).map(o => o.value).filter(v => v)});"
+            "  } else { fields.push({id: el.id, value: el.value || ''}); }"
+            "});"
+            "const blanks = Array.from(document.querySelectorAll('.search-for-blank[id]'))"
+            "  .filter(el => el.checked).map(el => el.id);"
+            "return {fields: fields, blanks: blanks};")
+
+    def reload_and_search_again(self, saved, reloads=2):
+        # Staging only: when HQ keeps rejecting the search with the lock error, clicking Search again on the
+        # same page does not help. Reload the page, enter the same values again and search.
+        for attempt in range(1, reloads + 1):
+            print(f"Recovering from lock error by reloading the page and searching again, reload {attempt}")
+            time.sleep(60)
+            self.driver.refresh()
+            time.sleep(10)
+            self.wait_after_interaction(150)
+            if not self.is_present_and_displayed(self.submit_on_case_search_page, 120):
+                print("Search form not shown after reload, cannot redo the search")
+                return
+            self.close_lock_error_banners()
+            self.restore_search_fields(saved)
+            self.scroll_to_element(self.submit_on_case_search_page)
+            self.wait_to_click(self.submit_on_case_search_page)
+            time.sleep(10)
+            self.wait_after_interaction(150)
+            if not self.search_blocked():
+                print("Recovered from lock error by reloading")
+                return
+
+    def restore_search_fields(self, saved):
+        for field in saved['fields']:
+            elements = self.driver.find_elements(By.ID, field['id'])
+            if not elements:
+                continue
+            element = elements[0]
+            try:
+                if 'select' in field:
+                    current = self.driver.execute_script(
+                        "return Array.from(arguments[0].selectedOptions).map(o => o.value).filter(v => v);",
+                        element)
+                    if sorted(current) == sorted(field['select']):
+                        continue
+                    select = Select(element)
+                    if select.is_multiple:
+                        select.deselect_all()
+                    for value in field['select']:
+                        select.select_by_value(value)
+                elif (element.get_attribute('value') or '') != field['value']:
+                    element.send_keys(Keys.CONTROL + "a")
+                    element.send_keys(Keys.DELETE)
+                    if field['value']:
+                        element.send_keys(field['value'])
+                    element.send_keys(Keys.TAB)
+                else:
+                    continue
+                self.wait_after_interaction(60)
+            except Exception as e:
+                print(f"Could not enter '{field['id']}' again: {e}")
+        for blank_id in saved['blanks']:
+            elements = self.driver.find_elements(By.ID, blank_id)
+            if elements and not elements[0].is_selected():
+                self.driver.execute_script("arguments[0].click();", elements[0])
+                self.wait_after_interaction(60)
 
     def open_app(self, app_name):
         if self.is_present_and_displayed(self.error_message, 5):
@@ -214,8 +294,17 @@ class WebApps(BasePage):
                 self.js_click(self.form_name)
                 time.sleep(0.5)
                 self.wait_after_interaction(timeout=50)
+                if self.is_staging():
+                    # Staging: the form can take minutes to load; its header counts as loaded too.
+                    loaded = (By.XPATH, self.current_page.format(form_name) + " | "
+                              + self.form_name_header_format.format(form_name))
+                    if self.is_present_and_displayed(loaded, 240):
+                        return
                 self.wait_for_element((By.XPATH, self.current_page.format(form_name)), timeout=100)
             except Exception:
+                if self.is_staging() and self.is_present_and_displayed(self.form_header, 5):
+                    print("Form loaded late")
+                    return
                 if self.is_present_and_displayed(self.error_message, 5):
                     self.js_click(self.error_message)
                     print("Error message was present")
@@ -340,11 +429,43 @@ class WebApps(BasePage):
 
     def select_case_and_continue(self, case_name):
         self.select_case(case_name)
+        url_before = self.driver.current_url
         self.continue_to_forms()
         self.wait_after_interaction(timeout=50)
+        if self.is_staging():
+            self.recover_case_forms_on_staging(case_name, url_before)
         self.wait_for_element(self.content_container, timeout=30)
         form_names = self.find_elements_texts(self.form_names)
         return form_names
+
+    def session_selections(self, url):
+        try:
+            return json.loads(unquote(url.split('#', 1)[1])).get('selections') or []
+        except Exception:
+            return []
+
+    def recover_case_forms_on_staging(self, case_name, url_before, timeout=120):
+        # Staging only: if a lock error rejects the request after Continue, Web Apps falls back to the
+        # app home screen instead of the selected case's forms. Reload the case's forms page in that case.
+        case_breadcrumb = (By.XPATH, "//li[contains(@class,'breadcrumb')][contains(.,'{}')]".format(case_name))
+        if self.is_present_and_displayed(case_breadcrumb, timeout):
+            return
+        if len(self.driver.find_elements(By.XPATH, "//li[contains(@class,'breadcrumb')]")) > 2:
+            return  # not on the app home screen (Home > app), so nothing to recover
+        forms_url = self.driver.current_url
+        if len(self.session_selections(forms_url)) <= len(self.session_selections(url_before)):
+            print(f"Forms for '{case_name}' not shown and the case is not in the URL, cannot recover")
+            return
+        print(f"Forms for '{case_name}' not shown (lock error: {self.is_displayed(self.lock_error_banner)}), "
+              f"reloading the case's forms page")
+        self.close_lock_error_banners()
+        time.sleep(30)
+        self.driver.get(forms_url)
+        self.driver.refresh()
+        time.sleep(10)
+        self.wait_after_interaction(150)
+        if self.is_present_and_displayed(case_breadcrumb, timeout):
+            print("Recovered the case's forms page by reloading")
 
     def async_restore_resubmit(self):
         print("Asynchronous restore error present")

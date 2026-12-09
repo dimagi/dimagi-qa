@@ -149,6 +149,9 @@ class CaseSearchWorkflows(BasePage):
         assert self.is_present(search_property), "Search " + default_value + " property not present"
         print("Search "+default_value+" property is present")
 
+    def on_staging(self):
+        return 'staging' in self.driver.current_url
+
     def check_search_fields_reset(self, text_property, combobox_property):
         # Staging only. HQ removed sticky search (WEBAPPS_STICKY_SEARCH flag) in
         # https://github.com/dimagi/commcare-hq/pull/37634, so after Back each field shows only its configured
@@ -185,6 +188,8 @@ class CaseSearchWorkflows(BasePage):
                 time.sleep(2)
                 if self.is_present(self.date_picker_close):
                     self.click(self.date_picker_close)
+                if self.on_staging():
+                    self.retype_date_on_staging(input_value)
             else:
                 self.send_keys(self.search_property, input_value + Keys.TAB)
                 time.sleep(2)
@@ -200,6 +205,8 @@ class CaseSearchWorkflows(BasePage):
             except:
                 self.select_by_value(self.combox_select_element, input_value)
             self.wait_after_interaction(80)
+            if self.on_staging():
+                self.reselect_if_cleared_on_staging(input_value)
             text = self.get_selected_text(self.combox_select_element)
             print(text)
             if text == input_value:
@@ -231,6 +238,43 @@ class CaseSearchWorkflows(BasePage):
         if include_blanks == YES:
             self.select_include_blanks(search_property)
         return input_value
+
+    def retype_date_on_staging(self, input_value, attempts=2):
+        # Staging: the form can re-render while the date is typed, which leaves the raw text marked invalid
+        # instead of a range like "12/30/2022 to 12/30/2022". Retype it once the form is idle again.
+        if " to " not in (self.get_attribute(self.search_property, "placeholder") or ""):
+            return  # only date range fields convert the typed date into a range
+        for attempt in range(1, attempts + 1):
+            self.wait_after_interaction(40)
+            value = self.get_attribute(self.search_property, "value") or ""
+            if " to " in value or value == "":
+                return
+            print(f"Date field shows '{value}', retyping '{input_value}', attempt {attempt}")
+            field = self.driver.find_element(*self.search_property)
+            field.send_keys(Keys.CONTROL + "a")
+            field.send_keys(Keys.DELETE)
+            time.sleep(1)
+            self.send_keys(self.search_property, input_value + Keys.TAB)
+            time.sleep(2)
+            if self.is_present(self.date_picker_close):
+                self.click(self.date_picker_close)
+
+    def reselect_if_cleared_on_staging(self, input_value, attempts=3):
+        # Staging: typing in an earlier field triggers a slow form refresh that can drop the dropdown choice.
+        for attempt in range(1, attempts + 1):
+            selected = self.driver.execute_script(
+                "return Array.from(arguments[0].selectedOptions).filter(o => o.value).length;",
+                self.driver.find_element(*self.combox_select_element))
+            if selected:
+                return
+            print(f"No option selected for '{input_value}', selecting again, attempt {attempt}")
+            time.sleep(5 * attempt)
+            self.wait_after_interaction(80)
+            if "*" in input_value:
+                self.select_by_value(self.combox_select_element, CaseSearchUserInput.ratings[input_value])
+            else:
+                self.select_by_text(self.combox_select_element, input_value)
+            self.wait_after_interaction(80)
 
     def parse_date_range(self, input_date=None, input_format=None, output_format=None, default=False, no_of_days=0):
         if default:
