@@ -4,7 +4,6 @@ import time
 from urllib.parse import unquote
 
 from selenium.webdriver import ActionChains
-from selenium.webdriver.support.select import Select
 
 from Features.CaseSearch.constants import *
 from selenium.common.exceptions import NoSuchElementException
@@ -140,12 +139,14 @@ class WebApps(BasePage):
 
     def save_search_fields(self):
         # Values currently entered in the search form, so they can be entered again after a page reload.
+        # Fields are kept by id and by position, since not every field (e.g. select2 lists) has an id.
         return self.driver.execute_script(
             "const fields = [];"
-            "document.querySelectorAll('.query-field[id]').forEach(el => {"
+            "document.querySelectorAll('.query-field').forEach((el, i) => {"
             "  if (el.tagName === 'SELECT') {"
-            "    fields.push({id: el.id, select: Array.from(el.selectedOptions).map(o => o.value).filter(v => v)});"
-            "  } else { fields.push({id: el.id, value: el.value || ''}); }"
+            "    fields.push({index: i, id: el.id || '',"
+            "                 select: Array.from(el.selectedOptions).map(o => o.value).filter(v => v)});"
+            "  } else { fields.push({index: i, id: el.id || '', value: el.value || ''}); }"
             "});"
             "const blanks = Array.from(document.querySelectorAll('.search-for-blank[id]'))"
             "  .filter(el => el.checked).map(el => el.id);"
@@ -178,10 +179,15 @@ class WebApps(BasePage):
 
     def restore_search_fields(self, saved):
         for field in saved['fields']:
-            elements = self.driver.find_elements(By.ID, field['id'])
+            all_fields = self.driver.find_elements(By.CSS_SELECTOR, ".query-field")
+            elements = self.driver.find_elements(By.ID, field['id']) if field.get('id') else []
+            if not elements and field.get('index', -1) < len(all_fields):
+                elements = [all_fields[field['index']]]
             if not elements:
+                print(f"Search field {field} not found after reload")
                 continue
             element = elements[0]
+            name = field.get('id') or f"field {field.get('index')}"
             try:
                 if 'select' in field:
                     current = self.driver.execute_script(
@@ -189,22 +195,33 @@ class WebApps(BasePage):
                         element)
                     if sorted(current) == sorted(field['select']):
                         continue
-                    select = Select(element)
-                    if select.is_multiple:
-                        select.deselect_all()
-                    for value in field['select']:
-                        select.select_by_value(value)
+                    # select2 hides the real <select>, so set it in the page and tell the page it changed.
+                    self.driver.execute_script(
+                        "const el = arguments[0], values = arguments[1];"
+                        "Array.from(el.options).forEach(o => { o.selected = values.includes(o.value); });"
+                        "if (window.jQuery) { window.jQuery(el).trigger('change'); }"
+                        "else { el.dispatchEvent(new Event('change', {bubbles: true})); }",
+                        element, field['select'])
+                    print(f"Entered {name} again: {field['select']}")
                 elif (element.get_attribute('value') or '') != field['value']:
-                    element.send_keys(Keys.CONTROL + "a")
-                    element.send_keys(Keys.DELETE)
-                    if field['value']:
-                        element.send_keys(field['value'])
-                    element.send_keys(Keys.TAB)
+                    try:
+                        element.send_keys(Keys.CONTROL + "a")
+                        element.send_keys(Keys.DELETE)
+                        if field['value']:
+                            element.send_keys(field['value'])
+                        element.send_keys(Keys.TAB)
+                    except Exception:
+                        self.driver.execute_script(
+                            "arguments[0].value = arguments[1];"
+                            "arguments[0].dispatchEvent(new Event('input', {bubbles: true}));"
+                            "arguments[0].dispatchEvent(new Event('change', {bubbles: true}));",
+                            element, field['value'])
+                    print(f"Entered {name} again: '{field['value']}'")
                 else:
                     continue
                 self.wait_after_interaction(60)
             except Exception as e:
-                print(f"Could not enter '{field['id']}' again: {e}")
+                print(f"Could not enter {name} again: {e}")
         for blank_id in saved['blanks']:
             elements = self.driver.find_elements(By.ID, blank_id)
             if elements and not elements[0].is_selected():
@@ -359,6 +376,9 @@ class WebApps(BasePage):
             print("Search form not open, clicking Search All Cases again")
             self.search_all_cases()
         self.wait_for_element(self.clear_case_search_page)
+        if self.is_staging():
+            # Remember the search screen: a lock error while values are being entered can leave the menu.
+            self.search_screen_url = self.driver.current_url
         self.scroll_to_element(self.clear_case_search_page)
         self.js_click(self.clear_case_search_page)
         time.sleep(0.5)
@@ -368,6 +388,10 @@ class WebApps(BasePage):
         if self.is_staging():
             # Keep the search screen and its values in case a lock error sends Web Apps back to the menu.
             search_url = self.driver.current_url
+            remembered = getattr(self, 'search_screen_url', None)
+            if remembered and len(self.session_selections(remembered)) > len(self.session_selections(search_url)):
+                print("Web Apps already left the search screen before Search, using the remembered one")
+                search_url = remembered
             saved_fields = self.save_search_fields()
         if enter_key == YES:
             ActionChains(self.driver).send_keys(Keys.ENTER).perform()
