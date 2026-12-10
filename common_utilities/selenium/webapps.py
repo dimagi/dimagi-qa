@@ -103,16 +103,19 @@ class WebApps(BasePage):
                 pass
         time.sleep(1)
 
-    def retry_search_on_staging(self, attempts=4):
+    def retry_search_on_staging(self, search_url=None, saved_fields=None, attempts=4):
         # Staging only: while an earlier request for the same user (often a slow form submit) is still
         # running, HQ rejects the search with "Another process prevented us from servicing your request"
         # and the list keeps saying "Please perform a search". Clear the banner, back off, search again.
-        saved_fields = None
         for attempt in range(1, attempts + 1):
-            if not self.search_blocked():
+            if not self.search_blocked(search_url):
                 return
             if saved_fields is None:
                 saved_fields = self.save_search_fields()
+            if self.left_search_screen(search_url):
+                # The lock error can also send Web Apps back to the menu, where there is no Search button.
+                print("Lock error sent Web Apps back to the menu, going back to the search screen")
+                break
             print(f"Search did not run (lock error: {self.is_displayed(self.lock_error_banner)}), "
                   f"clicking Search again, attempt {attempt}")
             self.close_lock_error_banners()
@@ -121,11 +124,19 @@ class WebApps(BasePage):
             self.wait_to_click(self.submit_on_case_search_page)
             time.sleep(10)
             self.wait_after_interaction(150)
-        if saved_fields is not None and self.search_blocked():
-            self.reload_and_search_again(saved_fields)
+        if saved_fields is not None and self.search_blocked(search_url):
+            self.reload_and_search_again(saved_fields, search_url)
 
-    def search_blocked(self):
-        return self.is_displayed(self.lock_error_banner) or self.is_displayed(self.perform_search_message)
+    def search_blocked(self, search_url=None):
+        return (self.is_displayed(self.lock_error_banner) or self.is_displayed(self.perform_search_message)
+                or self.left_search_screen(search_url))
+
+    def left_search_screen(self, search_url):
+        # True when the session has lost selections it had on the search screen (e.g. back at the menu).
+        if not search_url:
+            return False
+        before = self.session_selections(search_url)
+        return self.session_selections(self.driver.current_url)[:len(before)] != before
 
     def save_search_fields(self):
         # Values currently entered in the search form, so they can be entered again after a page reload.
@@ -140,12 +151,15 @@ class WebApps(BasePage):
             "  .filter(el => el.checked).map(el => el.id);"
             "return {fields: fields, blanks: blanks};")
 
-    def reload_and_search_again(self, saved, reloads=2):
+    def reload_and_search_again(self, saved, search_url=None, reloads=2):
         # Staging only: when HQ keeps rejecting the search with the lock error, clicking Search again on the
-        # same page does not help. Reload the page, enter the same values again and search.
+        # same page does not help. Reload the page (the search screen, if the error left it), enter the same
+        # values again and search.
         for attempt in range(1, reloads + 1):
             print(f"Recovering from lock error by reloading the page and searching again, reload {attempt}")
             time.sleep(60)
+            if search_url and self.driver.current_url != search_url:
+                self.driver.get(search_url)
             self.driver.refresh()
             time.sleep(10)
             self.wait_after_interaction(150)
@@ -158,7 +172,7 @@ class WebApps(BasePage):
             self.wait_to_click(self.submit_on_case_search_page)
             time.sleep(10)
             self.wait_after_interaction(150)
-            if not self.search_blocked():
+            if not self.search_blocked(search_url):
                 print("Recovered from lock error by reloading")
                 return
 
@@ -350,6 +364,11 @@ class WebApps(BasePage):
         time.sleep(0.5)
 
     def search_button_on_case_search_page(self, enter_key=None, case_list=None):
+        search_url = saved_fields = None
+        if self.is_staging():
+            # Keep the search screen and its values in case a lock error sends Web Apps back to the menu.
+            search_url = self.driver.current_url
+            saved_fields = self.save_search_fields()
         if enter_key == YES:
             ActionChains(self.driver).send_keys(Keys.ENTER).perform()
             # self.send_keys(self.submit_on_case_search_page, Keys.ENTER)
@@ -359,7 +378,7 @@ class WebApps(BasePage):
             time.sleep(10)
         self.wait_after_interaction(150)
         if self.is_staging():
-            self.retry_search_on_staging()
+            self.retry_search_on_staging(search_url, saved_fields)
         if case_list is not None:
             self.is_visible_and_displayed(self.case_list, timeout=100)
         else:
