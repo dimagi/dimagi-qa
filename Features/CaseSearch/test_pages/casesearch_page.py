@@ -100,15 +100,41 @@ class CaseSearchWorkflows(BasePage):
         self.wait_to_click((By.XPATH, self.choose_radio_button.format("Genre",CaseSearchUserInput.genre_value)))
         self.wait_to_clear_and_send_keys(self.song_id, CaseSearchUserInput.new_song_id)
         random_rating = random.choice(CaseSearchUserInput.rating_values)
-        self.wait_to_click((By.XPATH, self.choose_radio_button.format("Rating", random_rating)))
-        self.wait_to_click((By.XPATH, self.choose_radio_button.format("Energy", random_rating)))
-        self.wait_to_click((By.XPATH, self.choose_radio_button.format("Mood", random_rating)))
-        self.wait_to_click((By.XPATH, self.choose_radio_button.format("Song Origin Country", CaseSearchUserInput.country)))
-        self.wait_to_click((By.XPATH, self.choose_radio_button.format("Song Origin City", CaseSearchUserInput.city)))
+        self.click_form_radio("Rating", random_rating)
+        self.click_form_radio("Energy", random_rating)
+        self.click_form_radio("Mood", random_rating)
+        self.click_form_radio("Song Origin Country", CaseSearchUserInput.country)
+        self.click_form_radio("Song Origin City", CaseSearchUserInput.city)
         self.wait_to_click(self.search_input)
         self.wait_to_clear_and_send_keys(self.search_input,CaseSearchUserInput.location)
         self.wait_to_click(self.search_button)
 
+
+    def click_form_radio(self, question, value, attempts=3):
+        radio = (By.XPATH, self.choose_radio_button.format(question, value))
+        if not self.on_staging():
+            self.wait_to_click(radio)
+            return
+        # Staging only: a slow or lock-rejected form update can leave the next questions unrendered for a while.
+        # Close any lock banner, move focus off the last field so the form updates again, and try once more.
+        for attempt in range(1, attempts + 1):
+            try:
+                self.wait_to_click(radio, 30)
+                return
+            except Exception:
+                if attempt == attempts:
+                    raise
+                print(f"{question} option '{value}' not shown yet, waiting for the form to update (attempt {attempt})")
+                for button in self.driver.find_elements(By.XPATH, "//*[contains(text(),'Another process prevented us "
+                                                                  "from servicing your request')]/ancestor-or-self::"
+                                                                  "div[contains(@class,'alert')][1]"
+                                                                  "//button[@data-bs-dismiss='alert']"):
+                    try:
+                        self.driver.execute_script("arguments[0].click();", button)
+                    except Exception:
+                        pass
+                self.driver.execute_script("if (document.activeElement) { document.activeElement.blur(); }")
+                time.sleep(15 * attempt)
 
     def check_values_on_caselist(self, row_num, expected_value, is_multi=NO, flag=None, timeout=30):
         self.value_in_table = self.get_element(self.value_in_table_format, row_num)
@@ -149,6 +175,26 @@ class CaseSearchWorkflows(BasePage):
         assert self.is_present(search_property), "Search " + default_value + " property not present"
         print("Search "+default_value+" property is present")
 
+    def on_staging(self):
+        return 'staging' in self.driver.current_url
+
+    def check_search_fields_reset(self, text_property, combobox_property):
+        # Staging only. HQ removed sticky search (WEBAPPS_STICKY_SEARCH flag) in
+        # https://github.com/dimagi/commcare-hq/pull/37634, so after Back each field shows only its configured
+        # default. Mood and Rating have no default, so the values entered before the search must be cleared.
+        text_field = (By.XPATH, self.search_against_text_property_format.format(text_property))
+        combobox_field = (By.XPATH, self.combox_select2.format(combobox_property))
+        self.wait_for_element(text_field, 120)
+        self.wait_for_element(combobox_field, 30)
+        time.sleep(2)
+        text_value = self.driver.find_element(*text_field).get_attribute("value") or ""
+        combobox_values = self.driver.execute_script(
+            "return Array.from(arguments[0].selectedOptions).map(o => o.value).filter(v => v);",
+            self.driver.find_element(*combobox_field))
+        print(f"After Back: {text_property} = '{text_value}', {combobox_property} = {combobox_values}")
+        assert text_value.strip() == "", f"{text_property} kept '{text_value}' after Back, expected empty"
+        assert not combobox_values, f"{combobox_property} kept {combobox_values} after Back, expected empty"
+
     def search_against_property(self, search_property, input_value, property_type, include_blanks=None):
         print("Providing value: ", input_value)
         time.sleep(5)
@@ -168,6 +214,8 @@ class CaseSearchWorkflows(BasePage):
                 time.sleep(2)
                 if self.is_present(self.date_picker_close):
                     self.click(self.date_picker_close)
+                if self.on_staging():
+                    self.retype_date_on_staging(input_value)
             else:
                 self.send_keys(self.search_property, input_value + Keys.TAB)
                 time.sleep(2)
@@ -177,12 +225,16 @@ class CaseSearchWorkflows(BasePage):
             self.wait_for_element(self.combox_select_element, 150)
             self.scroll_to_element(self.combox_select_element)
             time.sleep(1)
+            already_selected = self.selected_values() if self.on_staging() else []
 
             try:
                 self.select_by_text(self.combox_select_element, input_value)
             except:
                 self.select_by_value(self.combox_select_element, input_value)
             self.wait_after_interaction(80)
+            if self.on_staging():
+                self.reselect_if_cleared_on_staging(input_value)
+                self.keep_selections_on_staging(already_selected, input_value)
             text = self.get_selected_text(self.combox_select_element)
             print(text)
             if text == input_value:
@@ -214,6 +266,73 @@ class CaseSearchWorkflows(BasePage):
         if include_blanks == YES:
             self.select_include_blanks(search_property)
         return input_value
+
+    def retype_date_on_staging(self, input_value, attempts=2):
+        # Staging: the form can re-render while the date is typed, which leaves the raw text marked invalid
+        # instead of a range like "12/30/2022 to 12/30/2022". Retype it once the form is idle again.
+        if " to " not in (self.get_attribute(self.search_property, "placeholder") or ""):
+            return  # only date range fields convert the typed date into a range
+        for attempt in range(1, attempts + 1):
+            self.wait_after_interaction(40)
+            value = self.get_attribute(self.search_property, "value") or ""
+            if " to " in value or value == "":
+                return
+            print(f"Date field shows '{value}', retyping '{input_value}', attempt {attempt}")
+            field = self.driver.find_element(*self.search_property)
+            field.send_keys(Keys.CONTROL + "a")
+            field.send_keys(Keys.DELETE)
+            time.sleep(1)
+            self.send_keys(self.search_property, input_value + Keys.TAB)
+            time.sleep(2)
+            if self.is_present(self.date_picker_close):
+                self.click(self.date_picker_close)
+
+    def selected_values(self):
+        return self.driver.execute_script(
+            "return Array.from(arguments[0].selectedOptions).map(o => o.value).filter(v => v);",
+            self.driver.find_element(*self.combox_select_element))
+
+    def keep_selections_on_staging(self, already_selected, input_value, attempts=3):
+        # Staging: a slow form refresh can drop dropdown choices a few seconds after they were made (e.g. the
+        # first artist of a multi-select), so the search then runs without them. Wait for the form to settle
+        # and put back any choice that went missing.
+        expected = self.driver.execute_script(
+            "const el = arguments[0], text = arguments[1], value = arguments[2];"
+            "const o = Array.from(el.options).find(o => o.text.trim() === text || o.value === value);"
+            "return o ? o.value : null;",
+            self.driver.find_element(*self.combox_select_element), input_value,
+            CaseSearchUserInput.ratings.get(input_value, input_value))
+        wanted = list(dict.fromkeys(list(already_selected) + ([expected] if expected else [])))
+        for attempt in range(1, attempts + 1):
+            time.sleep(5)
+            self.wait_after_interaction(80)
+            missing = [v for v in wanted if v not in self.selected_values()]
+            if not missing:
+                return
+            print(f"Choices {missing} were dropped, selecting them again, attempt {attempt}")
+            self.driver.execute_script(
+                "const el = arguments[0], values = arguments[1];"
+                "Array.from(el.options).forEach(o => { if (values.includes(o.value)) { o.selected = true; } });"
+                "if (window.jQuery) { window.jQuery(el).trigger('change'); }"
+                "else { el.dispatchEvent(new Event('change', {bubbles: true})); }",
+                self.driver.find_element(*self.combox_select_element), missing)
+
+    def reselect_if_cleared_on_staging(self, input_value, attempts=3):
+        # Staging: typing in an earlier field triggers a slow form refresh that can drop the dropdown choice.
+        for attempt in range(1, attempts + 1):
+            selected = self.driver.execute_script(
+                "return Array.from(arguments[0].selectedOptions).filter(o => o.value).length;",
+                self.driver.find_element(*self.combox_select_element))
+            if selected:
+                return
+            print(f"No option selected for '{input_value}', selecting again, attempt {attempt}")
+            time.sleep(5 * attempt)
+            self.wait_after_interaction(80)
+            if "*" in input_value:
+                self.select_by_value(self.combox_select_element, CaseSearchUserInput.ratings[input_value])
+            else:
+                self.select_by_text(self.combox_select_element, input_value)
+            self.wait_after_interaction(80)
 
     def parse_date_range(self, input_date=None, input_format=None, output_format=None, default=False, no_of_days=0):
         if default:
