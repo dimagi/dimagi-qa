@@ -100,15 +100,41 @@ class CaseSearchWorkflows(BasePage):
         self.wait_to_click((By.XPATH, self.choose_radio_button.format("Genre",CaseSearchUserInput.genre_value)))
         self.wait_to_clear_and_send_keys(self.song_id, CaseSearchUserInput.new_song_id)
         random_rating = random.choice(CaseSearchUserInput.rating_values)
-        self.wait_to_click((By.XPATH, self.choose_radio_button.format("Rating", random_rating)))
-        self.wait_to_click((By.XPATH, self.choose_radio_button.format("Energy", random_rating)))
-        self.wait_to_click((By.XPATH, self.choose_radio_button.format("Mood", random_rating)))
-        self.wait_to_click((By.XPATH, self.choose_radio_button.format("Song Origin Country", CaseSearchUserInput.country)))
-        self.wait_to_click((By.XPATH, self.choose_radio_button.format("Song Origin City", CaseSearchUserInput.city)))
+        self.click_form_radio("Rating", random_rating)
+        self.click_form_radio("Energy", random_rating)
+        self.click_form_radio("Mood", random_rating)
+        self.click_form_radio("Song Origin Country", CaseSearchUserInput.country)
+        self.click_form_radio("Song Origin City", CaseSearchUserInput.city)
         self.wait_to_click(self.search_input)
         self.wait_to_clear_and_send_keys(self.search_input,CaseSearchUserInput.location)
         self.wait_to_click(self.search_button)
 
+
+    def click_form_radio(self, question, value, attempts=3):
+        radio = (By.XPATH, self.choose_radio_button.format(question, value))
+        if not self.on_staging():
+            self.wait_to_click(radio)
+            return
+        # Staging only: a slow or lock-rejected form update can leave the next questions unrendered for a while.
+        # Close any lock banner, move focus off the last field so the form updates again, and try once more.
+        for attempt in range(1, attempts + 1):
+            try:
+                self.wait_to_click(radio, 30)
+                return
+            except Exception:
+                if attempt == attempts:
+                    raise
+                print(f"{question} option '{value}' not shown yet, waiting for the form to update (attempt {attempt})")
+                for button in self.driver.find_elements(By.XPATH, "//*[contains(text(),'Another process prevented us "
+                                                                  "from servicing your request')]/ancestor-or-self::"
+                                                                  "div[contains(@class,'alert')][1]"
+                                                                  "//button[@data-bs-dismiss='alert']"):
+                    try:
+                        self.driver.execute_script("arguments[0].click();", button)
+                    except Exception:
+                        pass
+                self.driver.execute_script("if (document.activeElement) { document.activeElement.blur(); }")
+                time.sleep(15 * attempt)
 
     def check_values_on_caselist(self, row_num, expected_value, is_multi=NO, flag=None, timeout=30):
         self.value_in_table = self.get_element(self.value_in_table_format, row_num)
