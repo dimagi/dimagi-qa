@@ -199,6 +199,7 @@ class CaseSearchWorkflows(BasePage):
             self.wait_for_element(self.combox_select_element, 150)
             self.scroll_to_element(self.combox_select_element)
             time.sleep(1)
+            already_selected = self.selected_values() if self.on_staging() else []
 
             try:
                 self.select_by_text(self.combox_select_element, input_value)
@@ -207,6 +208,7 @@ class CaseSearchWorkflows(BasePage):
             self.wait_after_interaction(80)
             if self.on_staging():
                 self.reselect_if_cleared_on_staging(input_value)
+                self.keep_selections_on_staging(already_selected, input_value)
             text = self.get_selected_text(self.combox_select_element)
             print(text)
             if text == input_value:
@@ -258,6 +260,36 @@ class CaseSearchWorkflows(BasePage):
             time.sleep(2)
             if self.is_present(self.date_picker_close):
                 self.click(self.date_picker_close)
+
+    def selected_values(self):
+        return self.driver.execute_script(
+            "return Array.from(arguments[0].selectedOptions).map(o => o.value).filter(v => v);",
+            self.driver.find_element(*self.combox_select_element))
+
+    def keep_selections_on_staging(self, already_selected, input_value, attempts=3):
+        # Staging: a slow form refresh can drop dropdown choices a few seconds after they were made (e.g. the
+        # first artist of a multi-select), so the search then runs without them. Wait for the form to settle
+        # and put back any choice that went missing.
+        expected = self.driver.execute_script(
+            "const el = arguments[0], text = arguments[1], value = arguments[2];"
+            "const o = Array.from(el.options).find(o => o.text.trim() === text || o.value === value);"
+            "return o ? o.value : null;",
+            self.driver.find_element(*self.combox_select_element), input_value,
+            CaseSearchUserInput.ratings.get(input_value, input_value))
+        wanted = list(dict.fromkeys(list(already_selected) + ([expected] if expected else [])))
+        for attempt in range(1, attempts + 1):
+            time.sleep(5)
+            self.wait_after_interaction(80)
+            missing = [v for v in wanted if v not in self.selected_values()]
+            if not missing:
+                return
+            print(f"Choices {missing} were dropped, selecting them again, attempt {attempt}")
+            self.driver.execute_script(
+                "const el = arguments[0], values = arguments[1];"
+                "Array.from(el.options).forEach(o => { if (values.includes(o.value)) { o.selected = true; } });"
+                "if (window.jQuery) { window.jQuery(el).trigger('change'); }"
+                "else { el.dispatchEvent(new Event('change', {bubbles: true})); }",
+                self.driver.find_element(*self.combox_select_element), missing)
 
     def reselect_if_cleared_on_staging(self, input_value, attempts=3):
         # Staging: typing in an earlier field triggers a slow form refresh that can drop the dropdown choice.

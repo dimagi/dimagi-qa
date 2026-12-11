@@ -426,13 +426,22 @@ class WebApps(BasePage):
         if not found and self.is_displayed(self.last_page):
             # No search box (split screen): check every page. Stop early only once the case is found.
             total_pages = int(self.get_attribute(self.last_page, "data-id")) - 1
+            page_url = self.driver.current_url
             for page in range(total_pages):
                 if self.is_staging() and self.is_displayed(self.lock_error_banner):
                     # Staging: a rejected page request leaves the lock banner; clear it and wait before Next.
                     print("Lock error while paging, waiting before clicking Next")
                     self.close_lock_error_banners()
                     time.sleep(30)
+                    if self.left_search_screen(page_url):
+                        # The lock error can also send Web Apps back to the menu: open the same page again.
+                        print("Lock error left the case list, opening the same page again")
+                        self.driver.get(page_url)
+                        self.driver.refresh()
+                        time.sleep(10)
+                        self.wait_after_interaction(150)
                     self.wait_for_element(self.next_page, 60)
+                page_url = self.driver.current_url
                 self.wait_to_click(self.next_page)
                 time.sleep(5)
                 self.wait_after_interaction(100)
