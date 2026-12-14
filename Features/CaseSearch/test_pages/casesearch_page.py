@@ -100,6 +100,9 @@ class CaseSearchWorkflows(BasePage):
         self.wait_to_click((By.XPATH, self.choose_radio_button.format("Genre",CaseSearchUserInput.genre_value)))
         self.wait_to_clear_and_send_keys(self.song_id, CaseSearchUserInput.new_song_id)
         random_rating = random.choice(CaseSearchUserInput.rating_values)
+        if self.on_staging() and random_rating == '1 stars':
+            # Staging only: the Add Song form's lowest Rating, Energy and Mood option is "1 star", not "1 stars".
+            random_rating = '1 star'
         self.click_form_radio("Rating", random_rating)
         self.click_form_radio("Energy", random_rating)
         self.click_form_radio("Mood", random_rating)
