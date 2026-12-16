@@ -125,6 +125,9 @@ class WebApps(BasePage):
             self.wait_after_interaction(150)
         if saved_fields is not None and self.search_blocked(search_url):
             self.reload_and_search_again(saved_fields, search_url)
+            # Fail here rather than let a test continue as if the search had run (a "not displayed" check
+            # would otherwise pass on the "Please perform a search" screen).
+            assert not self.search_blocked(search_url), "Search still blocked on staging after retries and reloads"
 
     def search_blocked(self, search_url=None):
         return (self.is_displayed(self.lock_error_banner) or self.is_displayed(self.perform_search_message)
@@ -383,7 +386,9 @@ class WebApps(BasePage):
         self.js_click(self.clear_case_search_page)
         time.sleep(0.5)
 
-    def search_button_on_case_search_page(self, enter_key=None, case_list=None):
+    def search_button_on_case_search_page(self, enter_key=None, case_list=None, expect_results=True):
+        # expect_results=False is for searches the form is meant to refuse (required fields, validations):
+        # "Please perform a search" is then the expected result, so the staging retry must not run.
         search_url = saved_fields = None
         if self.is_staging():
             # Keep the search screen and its values in case a lock error sends Web Apps back to the menu.
@@ -401,7 +406,7 @@ class WebApps(BasePage):
             self.wait_to_click(self.submit_on_case_search_page)
             time.sleep(10)
         self.wait_after_interaction(150)
-        if self.is_staging():
+        if self.is_staging() and expect_results:
             self.retry_search_on_staging(search_url, saved_fields)
         if case_list is not None:
             self.is_visible_and_displayed(self.case_list, timeout=100)

@@ -244,7 +244,7 @@ def test_case_07_required_property(driver, settings):
     webapps.open_app(CaseSearchUserInput.case_search_app_name)
     webapps.open_menu(CaseSearchUserInput.search_setting_menu)
     webapps.search_all_cases()
-    webapps.search_button_on_case_search_page()
+    webapps.search_button_on_case_search_page(expect_results=False)
     casesearch.check_validations_on_property(search_property=CaseSearchUserInput.mood,
                                              message=CaseSearchUserInput.required_msg,
                                              required_or_validated=YES,
@@ -300,7 +300,7 @@ def test_case_09_case_search_validations(driver, settings):
                                        input_value=CaseSearchUserInput.value_with_space,
                                        property_type=TEXT_INPUT)
     """Check validations imposed"""
-    webapps.search_button_on_case_search_page()
+    webapps.search_button_on_case_search_page(expect_results=False)
     casesearch.check_validations_on_property(search_property=CaseSearchUserInput.song_name,
                                              message=CaseSearchUserInput.validation_msg_no_spaces,
                                              required_or_validated=YES,
