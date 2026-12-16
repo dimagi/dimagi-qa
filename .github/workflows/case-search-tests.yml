@@ -18,6 +18,11 @@ on:
           - production
           - eu
           - all
+      tests:
+        description: 'Optional pytest -k filter to run only some tests (leave empty for the whole suite)'
+        required: false
+        default: ''
+        type: string
   schedule:
     - cron: '0 8 * * 1-5'
 
@@ -103,7 +108,7 @@ jobs:
           echo "matrix environment: ${{ matrix.environment }}"
           echo "NOW=$(date +'%m-%d %H:%M')" >> $GITHUB_ENV
           echo ${{env.NOW}}
-          pytest -v "./Features/CaseSearch/test_cases" --dist=loadfile --html=report_${{ matrix.environment }}.html --junitxml=test-results-${{ matrix.environment }}.xml
+          pytest -v "./Features/CaseSearch/test_cases" ${{ inputs.tests && format('-k "{0}"', inputs.tests) || '' }} --dist=loadfile --html=report_${{ matrix.environment }}.html --junitxml=test-results-${{ matrix.environment }}.xml
 
       - name: Parse test counts
         id: parse_counts
