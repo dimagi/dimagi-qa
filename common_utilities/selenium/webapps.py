@@ -155,21 +155,25 @@ class WebApps(BasePage):
             "  .filter(el => el.checked).map(el => el.id);"
             "return {fields: fields, blanks: blanks};")
 
-    def reload_and_search_again(self, saved, search_url=None, reloads=2):
+    def reload_and_search_again(self, saved, search_url=None, reloads=3):
         # Staging only: when HQ keeps rejecting the search with the lock error, clicking Search again on the
         # same page does not help. Reload the page (the search screen, if the error left it), enter the same
         # values again and search.
         for attempt in range(1, reloads + 1):
             print(f"Recovering from lock error by reloading the page and searching again, reload {attempt}")
-            time.sleep(60)
+            time.sleep(60 * attempt)
             if search_url and self.driver.current_url != search_url:
                 self.driver.get(search_url)
             self.driver.refresh()
             time.sleep(10)
             self.wait_after_interaction(150)
             if not self.is_present_and_displayed(self.submit_on_case_search_page, 120):
-                print("Search form not shown after reload, cannot redo the search")
-                return
+                # The lock error can still be held when the page reloads, leaving only its banner on a blank
+                # page. Wait longer and reload again rather than give up.
+                print(f"Search form not shown after reload {attempt} (lock error: "
+                      f"{self.is_displayed(self.lock_error_banner)}), trying again")
+                self.close_lock_error_banners()
+                continue
             self.close_lock_error_banners()
             self.restore_search_fields(saved)
             self.scroll_to_element(self.submit_on_case_search_page)
