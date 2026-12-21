@@ -144,6 +144,8 @@ class CaseSearchWorkflows(BasePage):
         self.wait_for_element(self.value_in_table, timeout)
         values_ = self.find_elements_texts(self.value_in_table)
         print(expected_value, values_)  # added for debugging
+        if self.on_staging():
+            values_ = self.recheck_values_on_staging(values_, expected_value, is_multi)
         if is_multi == YES:
             if all(item in values_ for item in expected_value) or any(item in values_ for item in expected_value):
                 if flag is None or flag==True:
@@ -164,6 +166,32 @@ class CaseSearchWorkflows(BasePage):
             else:
                 print("Expected values are not present")
                 assert False
+
+    def recheck_values_on_staging(self, values_, expected_value, is_multi, rereads=3):
+        # Staging only: after a lock-error reload the split screen form can still be busy when the results are
+        # read, so the list shows the unfiltered results from Clear. Read again after a wait, and if the values
+        # are still missing click Search once more. The caller still fails if they never appear.
+        def found(values):
+            if is_multi == YES:
+                return any(item in values for item in expected_value)
+            return expected_value in values
+
+        submit = (By.XPATH, "//button[@type='submit' and @id='query-submit-button']")
+        for attempt in range(1, rereads + 2):
+            if found(values_):
+                return values_
+            if attempt == rereads + 1:
+                break
+            if attempt == rereads and self.is_present_and_displayed(submit, 5):
+                print("Expected values still not in the results, clicking Search again")
+                self.js_click(submit)
+            else:
+                print(f"Expected values not in the results yet, reading them again (attempt {attempt})")
+            time.sleep(20)
+            self.wait_for_element(self.value_in_table, 60)
+            values_ = self.find_elements_texts(self.value_in_table)
+            print(expected_value, values_)
+        return values_
 
     def check_default_values_displayed(self, search_property, default_value, search_format):
         time.sleep(2)
