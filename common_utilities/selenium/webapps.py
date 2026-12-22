@@ -256,6 +256,9 @@ class WebApps(BasePage):
             self.wait_after_interaction(timeout=50)
             self.wait_for_element(self.application_header, timeout=100)
         except Exception:
+            if self.is_staging():
+                self.open_app_again_on_staging(app_name)
+                return
             if self.is_present_and_displayed(self.error_message, 5):
                 self.js_click(self.error_message)
                 print("Error message was present")
@@ -266,6 +269,61 @@ class WebApps(BasePage):
             time.sleep(0.5)
             self.wait_after_interaction(timeout=50)
             self.wait_for_element(self.application_header, timeout=100)
+
+    def open_app_again_on_staging(self, app_name, attempts=3):
+        # Staging only: another request for the same user (tests run side by side) can reject opening the app
+        # with "Another process prevented us from servicing your request". Close the banner, back off and open
+        # the app again. The app counts as open when its title or its breadcrumb shows.
+        app_breadcrumb = (By.XPATH, "(//li[contains(@class,'breadcrumb')])[last()][contains(.,'{}')]".format(app_name))
+        for attempt in range(1, attempts + 1):
+            print(f"App '{app_name}' not open (lock error: {self.is_displayed(self.lock_error_banner)}), "
+                  f"opening it again, attempt {attempt}")
+            self.close_lock_error_banners()
+            if self.is_present_and_displayed(self.error_message, 5):
+                self.js_click(self.error_message)
+            if self.is_present_and_displayed(self.application_header, 5) or self.is_present_and_displayed(app_breadcrumb, 5):
+                print(f"App '{app_name}' is open")
+                return
+            time.sleep(30 * attempt)
+            if not self.is_present_and_displayed(self.application, 10):
+                if self.is_present_and_displayed(self.webapps_home, 10):
+                    self.wait_to_click(self.webapps_home)
+                else:
+                    self.get_url(self.settings['url'])
+                self.wait_after_interaction(50)
+            self.wait_for_element(self.application, 200)
+            self.scroll_to_element(self.application)
+            self.js_click(self.application)
+            time.sleep(0.5)
+            self.wait_after_interaction(timeout=50)
+            if self.is_present_and_displayed(self.application_header, 100) or self.is_present_and_displayed(app_breadcrumb, 10):
+                print(f"App '{app_name}' is open")
+                return
+        assert False, f"App '{app_name}' did not open on staging after {attempts} attempts"
+
+    def open_menu_again_on_staging(self, menu_name, assertion, attempts=3):
+        # Staging only: the lock error can also reject opening a menu and leave Web Apps on the app's menu list.
+        # Close the banner, back off and click the menu again.
+        menu_page = (By.XPATH, self.current_page.format(menu_name))
+        for attempt in range(1, attempts + 1):
+            print(f"Menu '{menu_name}' not open (lock error: {self.is_displayed(self.lock_error_banner)}), "
+                  f"opening it again, attempt {attempt}")
+            self.close_lock_error_banners()
+            if self.is_present_and_displayed(self.error_message, 5):
+                self.js_click(self.error_message)
+            if self.is_present_and_displayed(menu_page, 5):
+                print(f"Menu '{menu_name}' is open")
+                return
+            time.sleep(30 * attempt)
+            self.wait_for_element(self.caselist_menu, 100)
+            self.scroll_to_element(self.caselist_menu)
+            self.js_click(self.caselist_menu)
+            time.sleep(0.5)
+            self.wait_after_interaction(timeout=50)
+            if assertion == 'No' or self.is_present_and_displayed(menu_page, 60):
+                print(f"Menu '{menu_name}' is open")
+                return
+        assert False, f"Menu '{menu_name}' did not open on staging after {attempts} attempts"
 
     def navigate_to_breadcrumb(self, breadcrumb_value):
         self.link = (By.XPATH, self.breadcrumb_format.format(breadcrumb_value, breadcrumb_value))
@@ -299,6 +357,10 @@ class WebApps(BasePage):
             if self.is_staging() and not self.is_present(self.caselist_menu) and self.is_present(last_breadcrumb):
                 # Staging: the app can reopen straight into this menu, so there is no menu tile to click.
                 print(f"Menu '{menu_name}' already open")
+                return
+            if self.is_staging():
+                self.open_menu_again_on_staging(menu_name, assertion)
+                time.sleep(3)
                 return
             self.wait_for_element(self.caselist_menu)
             self.scroll_to_element(self.caselist_menu)
