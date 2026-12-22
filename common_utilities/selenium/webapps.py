@@ -158,7 +158,10 @@ class WebApps(BasePage):
     def reload_and_search_again(self, saved, search_url=None, reloads=3):
         # Staging only: when HQ keeps rejecting the search with the lock error, clicking Search again on the
         # same page does not help. Reload the page (the search screen, if the error left it), enter the same
-        # values again and search.
+        # values again and search. Fail if that never works: returning here would let a "not displayed" check pass
+        # on a blank page, or on a search that ran without the test's values.
+        assert saved['fields'], "Search values were not saved before the lock error, cannot search again on staging"
+        problem = ""
         for attempt in range(1, reloads + 1):
             print(f"Recovering from lock error by reloading the page and searching again, reload {attempt}")
             time.sleep(60 * attempt)
@@ -173,9 +176,14 @@ class WebApps(BasePage):
                 print(f"Search form not shown after reload {attempt} (lock error: "
                       f"{self.is_displayed(self.lock_error_banner)}), trying again")
                 self.close_lock_error_banners()
+                problem = "the search form was not shown"
                 continue
             self.close_lock_error_banners()
-            self.restore_search_fields(saved)
+            not_restored = self.restore_search_fields(saved)
+            if not_restored:
+                problem = "search values could not be entered again: " + "; ".join(not_restored)
+                print(f"Reload {attempt}: {problem}")
+                continue
             self.scroll_to_element(self.submit_on_case_search_page)
             self.wait_to_click(self.submit_on_case_search_page)
             time.sleep(10)
@@ -183,18 +191,56 @@ class WebApps(BasePage):
             if not self.search_blocked(search_url):
                 print("Recovered from lock error by reloading")
                 return
+            problem = "the search was still blocked"
+        raise AssertionError(f"Search could not be redone on staging after {reloads} reloads: {problem}")
 
-    def restore_search_fields(self, saved):
+    def restore_search_fields(self, saved, passes=2):
+        # Enters the saved values and reads them back. Returns what is still different, empty when all match.
+        # A second pass covers values dropped by a slow form refresh and dropdowns filled by another field.
+        not_restored = []
+        for _ in range(passes):
+            self.enter_search_fields(saved)
+            time.sleep(5)
+            self.wait_after_interaction(60)
+            not_restored = self.search_fields_not_restored(saved)
+            if not not_restored:
+                break
+        return not_restored
+
+    def find_search_field(self, field):
+        elements = self.driver.find_elements(By.ID, field['id']) if field['id'] else []
+        if not elements:
+            elements = self.driver.find_elements(By.CSS_SELECTOR, ".query-field")[field['index']:]
+        return elements[0] if elements else None
+
+    def search_fields_not_restored(self, saved):
+        different = []
         for field in saved['fields']:
-            all_fields = self.driver.find_elements(By.CSS_SELECTOR, ".query-field")
-            elements = self.driver.find_elements(By.ID, field['id']) if field.get('id') else []
-            if not elements and field.get('index', -1) < len(all_fields):
-                elements = [all_fields[field['index']]]
-            if not elements:
-                print(f"Search field {field} not found after reload")
-                continue
-            element = elements[0]
-            name = field.get('id') or f"field {field.get('index')}"
+            name = field['id'] or f"field {field['index']}"
+            element = self.find_search_field(field)
+            if element is None:
+                different.append(f"{name} is missing")
+            elif 'select' in field:
+                current = self.driver.execute_script(
+                    "return Array.from(arguments[0].selectedOptions || []).map(o => o.value).filter(v => v);", element)
+                if sorted(current) != sorted(field['select']):
+                    different.append(f"{name} is {current}, expected {field['select']}")
+            else:
+                current = element.get_attribute('value') or ''
+                if current.strip() != field['value'].strip():
+                    different.append(f"{name} is '{current}', expected '{field['value']}'")
+        for blank_id in saved['blanks']:
+            elements = self.driver.find_elements(By.ID, blank_id)
+            if not elements or not elements[0].is_selected():
+                different.append(f"include blanks {blank_id} is not ticked")
+        return different
+
+    def enter_search_fields(self, saved):
+        for field in saved['fields']:
+            element = self.find_search_field(field)
+            if element is None:
+                continue  # reported by search_fields_not_restored
+            name = field['id'] or f"field {field['index']}"
             try:
                 if 'select' in field:
                     current = self.driver.execute_script(
@@ -496,34 +542,78 @@ class WebApps(BasePage):
         found = self.is_displayed(self.case)
         if not found and self.is_displayed(self.last_page):
             # No search box (split screen): check every page. Stop early only once the case is found.
-            total_pages = int(self.get_attribute(self.last_page, "data-id")) - 1
-            page_url = self.driver.current_url
-            for page in range(total_pages):
-                if self.is_staging() and self.is_displayed(self.lock_error_banner):
-                    # Staging: a rejected page request leaves the lock banner; clear it and wait before Next.
-                    print("Lock error while paging, waiting before clicking Next")
-                    self.close_lock_error_banners()
-                    time.sleep(30)
-                    if self.left_search_screen(page_url):
-                        # The lock error can also send Web Apps back to the menu: open the same page again.
-                        print("Lock error left the case list, opening the same page again")
-                        self.driver.get(page_url)
-                        self.driver.refresh()
-                        time.sleep(10)
-                        self.wait_after_interaction(150)
-                    self.wait_for_element(self.next_page, 60)
-                page_url = self.driver.current_url
-                self.wait_to_click(self.next_page)
-                time.sleep(5)
-                self.wait_after_interaction(100)
-                found = self.is_displayed(self.case)
-                if found:
-                    break
+            if self.is_staging():
+                found = self.find_case_on_next_pages_on_staging()
+            else:
+                total_pages = int(self.get_attribute(self.last_page, "data-id")) - 1
+                for page in range(total_pages):
+                    self.wait_to_click(self.next_page)
+                    time.sleep(5)
+                    self.wait_after_interaction(100)
+                    found = self.is_displayed(self.case)
+                    if found:
+                        break
         if displayed == YES:
             assert found, f"Case '{case_name}' is not in the case list"
         elif displayed == NO:
             assert not found, f"Case '{case_name}' should not be in the case list"
         return case_name
+
+    def case_list_pages(self):
+        # (current page, last page) of the case list, counted from 0 like the pager's data-id.
+        # (None, None) when no pager is shown. The Last Page link has no label once the last page is open.
+        current, last = self.driver.execute_script(
+            "const active = document.querySelector('li.js-page.active');"
+            "const last = document.querySelector('a[aria-label=\"Last Page\"]');"
+            "return [active ? active.dataset.id : null, last ? last.dataset.id : null];")
+        if current is None:
+            return None, None
+        return int(current), int(last if last is not None else current)
+
+    def find_case_on_next_pages_on_staging(self):
+        # Checks every page after the open one, the last page included.
+        current, last = self.case_list_pages()
+        assert current is not None, "Case list pages could not be read on staging"
+        for page in range(current + 1, last + 1):
+            self.open_case_list_page_on_staging(page)
+            if self.is_displayed(self.case):
+                return True
+        return False
+
+    def open_case_list_page_on_staging(self, page, attempts=4):
+        # Staging only: the lock error can reject a Next click. Go by the page the list really shows, not by the
+        # banner, since the list can also move on with the banner still there. Fail if the page never opens.
+        rejected = 0
+        page_url = self.driver.current_url
+        while True:
+            current = self.case_list_pages()[0]
+            if current == page:
+                return
+            if current is not None and current < page and not self.is_displayed(self.lock_error_banner):
+                page_url = self.driver.current_url
+                self.wait_to_click(self.next_page)
+                self.wait_after_interaction(100)
+                for _ in range(30):
+                    if self.case_list_pages()[0] not in (current, None):
+                        break
+                    if self.is_displayed(self.lock_error_banner):
+                        break
+                    time.sleep(1)
+                if self.case_list_pages()[0] not in (current, None):
+                    continue
+            rejected += 1
+            assert rejected <= attempts, f"Case list page {page + 1} did not open on staging after {attempts} attempts"
+            print(f"Case list page {page + 1} not open (lock error: {self.is_displayed(self.lock_error_banner)}), "
+                  f"trying again, attempt {rejected}")
+            self.close_lock_error_banners()
+            time.sleep(30)
+            if self.left_search_screen(page_url) or self.case_list_pages()[0] is None:
+                # The lock error can also send Web Apps back to the menu: open the same page again.
+                print("Lock error left the case list, opening the same page again")
+                self.driver.get(page_url)
+                self.driver.refresh()
+                time.sleep(10)
+                self.wait_after_interaction(150)
 
     def select_case(self, case_name):
         time.sleep(0.5)

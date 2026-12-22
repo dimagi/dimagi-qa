@@ -256,7 +256,7 @@ class CaseSearchWorkflows(BasePage):
             self.wait_for_element(self.combox_select_element, 150)
             self.scroll_to_element(self.combox_select_element)
             time.sleep(1)
-            already_selected = self.selected_values() if self.on_staging() else []
+            already_selected = self.earlier_choices_to_keep() if self.on_staging() else []
 
             try:
                 self.select_by_text(self.combox_select_element, input_value)
@@ -322,6 +322,12 @@ class CaseSearchWorkflows(BasePage):
         return self.driver.execute_script(
             "return Array.from(arguments[0].selectedOptions).map(o => o.value).filter(v => v);",
             self.driver.find_element(*self.combox_select_element))
+
+    def earlier_choices_to_keep(self):
+        # Only a multi-select keeps its earlier choices. In a single-select the new choice replaces the old one.
+        is_multiple = self.driver.execute_script(
+            "return arguments[0].multiple;", self.driver.find_element(*self.combox_select_element))
+        return self.selected_values() if is_multiple else []
 
     def keep_selections_on_staging(self, already_selected, input_value, attempts=3):
         # Staging: a slow form refresh can drop dropdown choices a few seconds after they were made (e.g. the
