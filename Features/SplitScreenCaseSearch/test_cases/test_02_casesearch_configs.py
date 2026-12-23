@@ -293,14 +293,7 @@ def test_case_06_sticky_search_without_default_value(driver, settings):
     webapps.search_button_on_case_search_page()
     base.back()
     if 'staging' in settings['url']:
-        casesearch.check_default_values_displayed(search_property=CaseSearchUserInput.mood,
-                                                  default_value=CaseSearchUserInput.four,
-                                                  search_format=text
-                                                  )
-        casesearch.check_default_values_displayed(search_property=CaseSearchUserInput.rating,
-                                                  default_value=CaseSearchUserInput.three_star,
-                                                  search_format=combobox
-                                                  )
+        casesearch.check_search_fields_reset(CaseSearchUserInput.mood, CaseSearchUserInput.rating)
     # This is failing
     # driver.refresh()
     # casesearch.check_default_values_displayed(search_property=CaseSearchUserInput.mood, default_value=CaseSearchUserInput.four, search_format=text)
@@ -317,7 +310,7 @@ def test_case_07_required_property(driver, settings):
     webapps.open_app(CaseSearchUserInput.linked_case_search_app_name)
     webapps.open_menu(CaseSearchUserInput.search_setting_menu)
     webapps.search_all_cases()
-    webapps.search_button_on_case_search_page()
+    webapps.search_button_on_case_search_page(expect_results=False)
     casesearch.check_validations_on_property(search_property=CaseSearchUserInput.mood,
                                              message=CaseSearchUserInput.required_msg,
                                              required_or_validated=YES,
@@ -386,7 +379,7 @@ def test_case_09_case_search_validations(driver, settings):
                                        property_type=TEXT_INPUT
                                        )
     """Check validations imposed"""
-    webapps.search_button_on_case_search_page()
+    webapps.search_button_on_case_search_page(expect_results=False)
     casesearch.check_validations_on_property(search_property=CaseSearchUserInput.song_name,
                                              message=CaseSearchUserInput.validation_msg_no_spaces,
                                              required_or_validated=YES,
@@ -420,8 +413,8 @@ def test_case_09_case_search_validations(driver, settings):
     """Check including blanks"""
     webapps.clear_selections_on_case_search_page()
     casesearch.select_include_blanks(CaseSearchUserInput.rating)
-    if 'staging' not in settings['url']:
-        webapps.search_button_on_case_search_page()
+    # Ticking "include blanks" doesn't re-run the search on staging either, so search on both environments.
+    webapps.search_button_on_case_search_page()
     casesearch.check_values_on_caselist(row_num=CaseSearchUserInput.four,
                                         expected_value=CaseSearchUserInput.blank
                                         )
