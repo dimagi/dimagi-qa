@@ -347,9 +347,10 @@ class WebApps(BasePage):
                 return
         assert False, f"App '{app_name}' did not open on staging after {attempts} attempts"
 
-    def open_menu_again_on_staging(self, menu_name, assertion, attempts=3):
+    def open_menu_again_on_staging(self, menu_name, assertion, menu_list_url, attempts=3):
         # Staging only: the lock error can also reject opening a menu and leave Web Apps on the app's menu list.
-        # Close the banner, back off and click the menu again.
+        # Close the banner, back off and click the menu again. If the error left a page without the menu (e.g. a
+        # blank page or the app list), open the page the menu was on first.
         menu_page = (By.XPATH, self.current_page.format(menu_name))
         for attempt in range(1, attempts + 1):
             print(f"Menu '{menu_name}' not open (lock error: {self.is_displayed(self.lock_error_banner)}), "
@@ -361,7 +362,14 @@ class WebApps(BasePage):
                 print(f"Menu '{menu_name}' is open")
                 return
             time.sleep(30 * attempt)
-            self.wait_for_element(self.caselist_menu, 100)
+            if not self.is_present_and_displayed(self.caselist_menu, 60):
+                print(f"Menu '{menu_name}' not shown, opening the page it was on again")
+                self.driver.get(menu_list_url)
+                self.driver.refresh()
+                time.sleep(10)
+                self.wait_after_interaction(150)
+                if not self.is_present_and_displayed(self.caselist_menu, 100):
+                    continue
             self.scroll_to_element(self.caselist_menu)
             self.js_click(self.caselist_menu)
             time.sleep(0.5)
@@ -382,6 +390,7 @@ class WebApps(BasePage):
     def open_menu(self, menu_name, assertion='Yes'):
         self.caselist_menu = self.get_element(self.menu_name_format, menu_name)
         self.caselist_header = self.get_element(self.menu_name_header_format, menu_name)
+        menu_list_url = self.driver.current_url if self.is_staging() else None
         try:
             time.sleep(3)
             self.wait_for_element(self.caselist_menu)
@@ -405,7 +414,7 @@ class WebApps(BasePage):
                 print(f"Menu '{menu_name}' already open")
                 return
             if self.is_staging():
-                self.open_menu_again_on_staging(menu_name, assertion)
+                self.open_menu_again_on_staging(menu_name, assertion, menu_list_url)
                 time.sleep(3)
                 return
             self.wait_for_element(self.caselist_menu)
